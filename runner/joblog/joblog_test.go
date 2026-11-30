@@ -392,6 +392,30 @@ func BenchmarkSinkInlineView(b *testing.B) {
 
 const joblogDefaultForBench = 64 * 1024
 
+// A spilled log is one container's raw output, which can carry the data the job
+// was handed. It must not be readable by other accounts on the runner: the API
+// that serves it gates on the image's DeployKey, and the file may not be more
+// open than that endpoint.
+func TestSpillFileIsOwnerOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "logs", "job.log")
+	s := New(1024, path)
+	defer s.Close()
+	s.Append("output the job was given")
+	if err := s.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		t.Errorf("spill file mode %v: readable beyond the owner", fi.Mode().Perm())
+	}
+	if di, err := os.Stat(filepath.Dir(path)); err == nil && di.Mode().Perm()&0o077 != 0 {
+		t.Errorf("log directory mode %v: listable beyond the owner", di.Mode().Perm())
+	}
+}
+
 // The default budget is what the store can afford: keep it small enough that
 // the index cost of one job's log stays in the single-digit megabytes.
 func TestDefaultBudgetIsBounded(t *testing.T) {

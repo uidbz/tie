@@ -315,11 +315,14 @@ func (s *Sink) spill(line string) {
 		if s.spillErr != nil {
 			return // already gave up on this file
 		}
-		if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		// Owner-only: this file holds a container's raw output, which can carry
+		// data the job was given. The API gates it with the image's DeployKey;
+		// the file must not be more open than the endpoint that serves it.
+		if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 			s.noteSpillErr(err)
 			return
 		}
-		f, err := os.OpenFile(s.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+		f, err := os.OpenFile(s.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 		if err != nil {
 			s.noteSpillErr(err)
 			return

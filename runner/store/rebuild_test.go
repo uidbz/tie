@@ -102,6 +102,9 @@ func TestRebuildCapsLogsAndKeepsHistory(t *testing.T) {
 	if string(spilled) != whole {
 		t.Errorf("the log file holds %d of the %d bytes it was given", len(spilled), len(whole))
 	}
+	if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o077 != 0 {
+		t.Errorf("rebuilt log file mode %v: a container log readable beyond the owner", fi.Mode().Perm())
+	}
 
 	// A log that already fit is copied exactly, and keeps its recorded size.
 	fresh, ok := dst.GetJob("fresh")

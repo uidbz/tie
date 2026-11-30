@@ -159,13 +159,15 @@ func moveOversizedLog(dst Store, job *api.JobStatus, maxInline int, rep *Rebuild
 	if path == "" {
 		return // this store keeps no files; leave the record alone
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	// Same owner-only layout as the sink writes: these files hold raw
+	// container output.
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		rep.SpillErrs++
 		slog.Warn("rebuild: cannot create the log directory; keeping the whole log in the record",
 			"job_id", job.JobID, "path", filepath.Dir(path), "error", err)
 		return
 	}
-	if err := os.WriteFile(path, []byte(whole), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(whole), 0o600); err != nil {
 		rep.SpillErrs++
 		slog.Warn("rebuild: cannot write the job's log file; keeping the whole log in the record",
 			"job_id", job.JobID, "path", path, "error", err)
