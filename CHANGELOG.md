@@ -6,6 +6,30 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **`GET /api/stats` now names the fleet peers it could not hear (#180).** A
+  fleet answer is `StatsReply`: the merged aggregate exactly as before, embedded,
+  plus `MissingBackends` — each backend whose numbers are absent and why (`not
+  reachable`, `no answer before the deadline`, `status 503`, `unreadable
+  reply`). `local=true` still answers with the plain aggregate. A fleet number
+  that quietly leaves a runner out used to be indistinguishable from a fleet of
+  that size.
+
+### Changed
+
+- **The stats fan-out asks every backend at once, each with its own deadline
+  (#180).** It was serial, with a 60 s ad-hoc client, no context, and the errors
+  dropped: measured against a real fleet, one host that accepted TCP and never
+  answered put 60 s in front of the operator who was trying to find out which
+  host that was, and their answer was silently missing that host either way. Now
+  `dispatch.FleetStats` runs the asks concurrently under
+  `dispatch.StatsTimeout` (8 s per backend, overridable through
+  `Deps.StatsTimeout`), so a dead peer costs one deadline and the rest of the
+  fleet still counts. Answers are collected per backend rather than as they
+  arrive, because the merge pools averages pairwise and two identical requests
+  must not give two different averages.
+
 ## [0.11.2] - 2026-11-30
 
 ### Added

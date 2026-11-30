@@ -57,6 +57,9 @@ type Deps struct {
 	FleetSeed      func() string // seed URL to forward registry ops to
 	Backends       func() []string
 	Capabilities   func() []string
+	// StatsTimeout bounds how long one backend may take to answer the fleet
+	// stats fan-out; nil uses dispatch.StatsTimeout. Read per request.
+	StatsTimeout func() time.Duration
 	// ScheduleCount optionally reports how many recurring job schedules
 	// the binary evaluates (reported in /api/capabilities).
 	ScheduleCount func() int

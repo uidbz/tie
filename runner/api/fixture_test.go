@@ -27,6 +27,7 @@ var fixtureRoundTrips = map[string]func() any{
 	"services.json":         func() any { return new(map[string]TaskInfo) },
 	"images.json":           func() any { return new([]ImageInfo) },
 	"stats.json":            func() any { return new(JobStats) },
+	"stats-reply.json":      func() any { return new(StatsReply) },
 	"pipeline-request.json": func() any { return new(PipelineRequest) },
 	"pipeline.json":         func() any { return new(Pipeline) },
 	"resume-request.json":   func() any { return new(ResumeRequest) },
