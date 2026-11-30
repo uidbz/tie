@@ -85,6 +85,32 @@ func (ic *Collection) levelAt(level int) (entryLevel, bool) {
 	return ic.levels[level], true
 }
 
+// noteAssocLevel records that a forward association now lives at level. The
+// association walks stop at that bound instead of walking every level the value
+// trie has grown, which is what makes an association scan price the subject
+// keys rather than the longest value in the collection (#180). Callers hold no
+// lock: this is a CAS-max, so concurrent writers only pay the retry.
+func (ic *Collection) noteAssocLevel(level int) {
+	if level < 0 {
+		return // HASH_LEVEL entries live in the hash trees, which are walked directly
+	}
+	want := int64(level + 1)
+	for {
+		cur := ic.assocLevelBound.Load()
+		if want <= cur || ic.assocLevelBound.CompareAndSwap(cur, want) {
+			return
+		}
+	}
+}
+
+// assocWalkLimit is how many trie levels a forward-association walk visits: one
+// past the deepest level that has ever held one. Every level at or below it is
+// still probed (a level whose associations were all deleted stays inside the
+// bound), so the walk is a superset of the levels holding data — never a subset.
+func (ic *Collection) assocWalkLimit() int {
+	return int(ic.assocLevelBound.Load())
+}
+
 func (ic *Collection) valueExists(level int, parentId uint64, value [SIZE_VALUE]byte) (uint64, bool) {
 	ic.secureLevelInIndex(level)
 

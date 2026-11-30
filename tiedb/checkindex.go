@@ -317,6 +317,7 @@ func (ic *Collection) rewriteAssociation(f indexFix) {
 	}
 	if fwd, ok := ic.associationsTree(f.level); ok {
 		putAssoc(fwd, f.subject, fwdKey, pos)
+		ic.noteAssocLevel(f.level) // the repair wrote a forward association here
 	}
 	if ic.shouldBuildReverse(&t) {
 		if rev, ok := ic.reverseAssociationsTree(f.v2Level); ok {

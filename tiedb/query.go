@@ -149,10 +149,11 @@ func (ic *Collection) resolveQuery(q TagQuery) (set *AssociationSet, found, empt
 // forward triple under relation — the association list of the relation itself,
 // which is what makes "which subjects hold relation R" answerable at all (#124).
 //
-// The walk is the same full pass a dump makes (ForEachTriple), so this is a scan
-// rather than an index hit: there is no value to key on, which is exactly the
-// question the value-keyed indexes cannot answer. It is still the cheaper place
-// to answer it — the alternative is shipping every triple to the caller.
+// The walk is the same pass a dump makes (ForEachTriple), bounded to the levels
+// that can hold a forward association, so this is a scan rather than an index
+// hit: there is no value to key on, which is exactly the question the
+// value-keyed indexes cannot answer. It is still the cheaper place to answer it
+// — the alternative is shipping every triple to the caller.
 //
 // Entries are put in the shape a query seed needs (AssociateTo is the subject,
 // Relation is the relation), so they intersect correctly with a term-seeded
@@ -181,10 +182,13 @@ func (ic *Collection) subjectsWithRelation(relation string) *AssociationSet {
 
 	// Same locking discipline as ForEachTriple: no collection lock is held across
 	// the callback, because resolving a position re-enters the shard locks.
-	ic.secureLevel.RLock()
-	levelCount := ic.levelCount
-	ic.secureLevel.RUnlock()
-	for level := 0; level < levelCount; level++ {
+	//
+	// The walk stops at the deepest level a forward association has ever been
+	// stored at, not at levelCount: levelCount follows the longest value in the
+	// collection, so one long value would otherwise price every association scan
+	// (a 230 MB value made this loop visit 9.6 M levels, of which one held
+	// anything, and cost 2.6 s to enumerate 1,395 triples — #180).
+	for level, limit := 0, ic.assocWalkLimit(); level < limit; level++ {
 		lvl, ok := ic.levelAt(level)
 		if !ok {
 			continue
