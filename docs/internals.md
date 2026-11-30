@@ -45,14 +45,21 @@ Strings are never stored inline in the index. Each string is chopped into
 values. A string of length N occupies `ceil(N/24)` levels; the last chunk's
 entry ID is the string's identity everywhere else.
 
-Two red-black trees per level implement the trie (`entryLevel` in
-`datastructures.go`). All index trees are `lockedTree[K, V]` — a typed
-`github.com/emirpasic/gods/v2` red-black tree behind an `RWMutex`, so keys and
-values are stored unboxed (`lockedtree.go`):
+Four locked maps per level implement the index (`entryLevel` in
+`datastructures.go`). All outer trees are `lockedTree[K, V]` (`lockedtree.go`):
+a fixed array of 16 independently-locked map shards, so concurrent writers to
+different shards never serialize on one global lock. Keys and values are stored
+unboxed; the maps are allocated lazily on first write.
 
 - `entries`: `entryID (uint64)` → `*UniqueValue{ParentId, [24]byte chunk}`
-- `uniqueValues`: `*UniqueValue{ParentId, chunk}` → `entryID` (the reverse map,
+- `uniqueValues`: `UniqueValue{ParentId, chunk}` → `entryID` (the reverse map,
   used to dedup and to resolve an existing string to its ID)
+- `associations` / `reverseAssociations`: see the next section
+
+Note the fixed per-level cost: growing the trie to level L allocates an
+`entryLevel` plus four locked maps (~2.3 KB) for **every** level up to L, even
+the ones that hold nothing. That is why the association walks are bounded
+separately — see "How far an association walk has to go".
 
 `insert` (`collection.go`) walks the chunks, reusing existing IDs where the
 prefix already exists and minting new ones (`nextID`) otherwise. `getValueString`
@@ -122,6 +129,27 @@ acceleration structure, never persisted separately — it is rebuilt from the fi
 on load. `resolveTriple` turns a position back into a `Triple` uniformly (arena
 lookup in memory mode, cache/disk read in disk mode) for the query path.
 
+### How far an association walk has to go
+
+`QueryTags{HasRelation}` (`subjectsWithRelation`) and the full export
+(`ForEachTriple`) have no value to key on, so they scan the forward index:
+every level's `associations` tree, every key in it. The number of levels that
+walk visits is **not** `levelCount`. `levelCount` follows the longest *value* in
+the collection (a string of N bytes occupies `ceil(N/24)` levels), so a single
+oversized value — a 230 MB log, say — grows the level array into the millions and
+used to price every association scan: 9.6 M levels visited to enumerate 1,395
+triples, 2.6 s, of which one level held anything.
+
+The collection therefore keeps `assocLevelBound` (`datastructures.go`): one past
+the deepest level a forward association has ever been stored at, CAS-maxed by
+`noteAssocLevel` from the two places that write the forward index
+(`insertAssociation`, used by adds and by the load pass, and the `CheckIndex`
+repair path). The bound is derived, never persisted, and monotone: a level whose
+associations are all deleted stays inside it, so the walk is always a superset of
+the levels holding data — it can over-visit empty levels, never miss one. Cost is
+then proportional to the depth of the *subject keys* (a UUID is one level), which
+is what makes the scan track the records rather than the biggest value.
+
 ### Tiered representation
 
 `AssociationSet` grows through three representations, chosen by size, because
@@ -156,8 +184,9 @@ Neither index is keyed by relation alone: forward is keyed by the subject,
 reverse by the value. So "which subjects hold relation R, whatever the value"
 has no index to answer it — the `HasRelation` predicate (`query.go`, #124)
 walks the forward trees the way `ForEachTriple` does and keeps one entry per
-subject carrying that relation. That is a full pass, the shape of an export
-rather than a lookup, and it is still the cheaper place to answer the question:
+subject carrying that relation. That is a full pass over the levels that hold
+associations (bounded as above), the shape of an export rather than a lookup,
+and it is still the cheaper place to answer the question:
 the alternative is shipping every triple to the caller. It exists because
 `verify` needs it — a directory node whose structural `tie-type` triple is gone
 is invisible to a `tie-type`-driven universe, and the nodes that reference
