@@ -253,17 +253,32 @@ func followLogs(ctx context.Context, runner, jobID string, showHeader bool) erro
 				full = false
 			} else if status.LogBytes > offset {
 				n, err := runclient.GetLog(ctx, runner, jobID, fullKey, offset, os.Stdout)
+				// Bytes that arrived were printed even when the read then
+				// failed, so account for them before branching: a partial
+				// read must not be printed twice.
+				offset += n
 				switch {
 				case err == nil:
-					offset += n
 				case errors.Is(err, runclient.ErrLogOffset):
 					// The file moved under us (replaced, or reaped and
 					// recreated): start over rather than stop.
 					fmt.Println("\n--- log restarted on the runner ---")
 					offset = 0
-				case errors.Is(err, runclient.ErrNotFound), errors.Is(err, runclient.ErrUnauthorized):
-					fmt.Printf("\n--- no complete log readable from here (%v); following the bounded copy the job record keeps ---\n", err)
+				case errors.Is(err, runclient.ErrUnauthorized):
+					// A DeployKey that does not match will not start matching.
+					fmt.Printf("\ncomplete log not readable here (%v); following the bounded copy the job record keeps\n", err)
+					printedView = status.Log
 					full = false
+				case errors.Is(err, runclient.ErrNotFound):
+					// No file yet: the job has printed nothing the runner has
+					// flushed, or the runner predates log files. Only give up
+					// on the file once the job is over — a follow that started
+					// early must not drop to the windowed view on its first poll.
+					if status.Done {
+						fmt.Println("\nno complete log on the runner; following the bounded copy the job record keeps (it may repeat what was already shown)")
+						printedView = status.Log
+						full = false
+					}
 				default:
 					fmt.Fprintf(os.Stderr, "\nfetching the log: %v\n", err)
 				}

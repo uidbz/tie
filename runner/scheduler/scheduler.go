@@ -287,12 +287,17 @@ func (m *Manager) liveHooks(job *Job) executor.Hooks {
 			// sink pointer is read under the scheduler lock and written to
 			// outside it, so the two locks never nest: a status poll takes
 			// the sink lock while holding the scheduler lock.
+			//
+			// runJob creates the sink before it calls Run, so a hook here
+			// always has one; a nil sink would mean a caller used liveHooks
+			// without the run that owns the sink, and dropping the line is
+			// better than leaking a file nobody closes.
 			m.mu.Lock()
-			if job.log == nil {
-				job.log = m.newLogSink(job.JobID)
-			}
 			sink := job.log
 			m.mu.Unlock()
+			if sink == nil {
+				return
+			}
 			sink.Append(line)
 		},
 		Err: func(line string) {
