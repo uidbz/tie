@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/uidbz/tie/runner/api"
+	"github.com/uidbz/tie/runner/joblog"
 )
 
 // The container marker protocol: the entrypoint binary reports control
@@ -133,10 +134,18 @@ func (p Protocol) Apply(job *api.JobStatus, line string, hooks Hooks) {
 	}
 }
 
-// AddLine appends line to a newline-joined multi-line field.
+// maxMultilineField bounds the newline-joined text fields that grow by
+// appending — a job's error output, and its log for callers that use Apply
+// without a log sink. Both travel on every status reply and into the store,
+// where a stored value is indexed byte by byte, so an unbounded one is a cost
+// charged to every read of the job. A job's real log has its own, larger,
+// spilled budget (runner/joblog); this is the guard for everything else.
+const maxMultilineField = 32 * 1024
+
+// AddLine appends line to a newline-joined multi-line field, keeping the
+// field inside maxMultilineField bytes. Once it no longer fits, the middle
+// goes and a marker says so: the first lines usually say what the job was
+// doing and the last lines say how it ended.
 func AddLine(orig, line string) string {
-	if orig == "" {
-		return line
-	}
-	return orig + "\n" + line
+	return joblog.AppendBounded(maxMultilineField, orig, line)
 }

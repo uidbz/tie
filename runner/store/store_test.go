@@ -42,7 +42,8 @@ func sampleJob(id string, created int64) *api.JobStatus {
 		JobID: id, User: "alice", Handler: "mzmine:latest", JobType: "CPUv1",
 		InputHash: "in1", OutputHash: "out1", AppHash: "app1",
 		Status: api.StatusDone, ErrorMsg: "", Log: "container log for " + id,
-		Percent: 100, DeployManager: "https://runner.example", Filehost: "https://fh.example",
+		LogBytes: int64(42 + len(id)), // the whole log's size, which the inline view may be shorter than
+		Percent:  100, DeployManager: "https://runner.example", Filehost: "https://fh.example",
 		ExitReason: "normal", ReqCPU: 4, ReqRAMMB: 8192, MemPeakMB: 4321,
 		PipelineID: "p1", StepName: "step-a",
 		CreatedUnix: created, StartedUnix: created + 10, FinishedUnix: created + 120,

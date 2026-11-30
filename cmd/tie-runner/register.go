@@ -104,6 +104,7 @@ func buildHostConfig(h *api.FleetHost) any {
 		DebugLogging:       config.DebugLogging,
 		JobDBPath:          config.JobDBPath,
 		DefaultJobMemoryMB: config.DefaultJobMemoryMB,
+		MaxInlineLogKB:     config.MaxInlineLogKB,
 		TotalCPU:           0, // auto-detect on the new host
 		TotalRAMMB:         0,
 		TotalGPU:           0,

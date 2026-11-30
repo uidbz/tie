@@ -4,6 +4,41 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/), and the project aims
 to follow semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- **A job's complete container log is a file beside the store, served by
+  `GET /api/logs/{jobid}` (#180).** The job record now keeps a bounded window of
+  the log — head, an elision marker, tail — plus `log_bytes`, the size of the
+  whole log. The bytes over the window go to `<JobDBPath>/logs/<job id>.log` as
+  the job runs, so a runner's cost no longer follows how much a container
+  printed. Measured before the split: one 230 MB value cost ~127x its size in
+  heap (30 GB), 41 s of startup, and 2.6 s per collection scan. The endpoint
+  authorizes like cancel (DeployKey of the job's handler image) and honors
+  `Range`, so a follower pays for the new bytes only. `tie-run logs -f` reads it
+  by offset and falls back to the window when it cannot.
+- **`tie-runner --rebuild-store <from> <to> [-keep-days N]`** writes the records
+  still wanted into a fresh store directory and reports bytes before and after —
+  the supported way to reclaim space a delete cannot reclaim (see #182). It also
+  retires a job log that predates the cap: the bytes over the cap move to the new
+  store's log file, so the new index never holds them.
+- **`runner/joblog`**: the log sink behind all of this — bounded inline view,
+  spill file, the same head/marker/tail rule for the job's error field (32 KiB),
+  and benches pinning that a line costs the window rather than the log.
+
+### Changed
+
+- **Runner config key `MaxInlineLogKB` (default 64).** Sizes the window the job
+  record keeps. Hot-reloaded; applies to jobs starting after the reload. Small by
+  default because the store costs ~127x a stored value: 64 KiB is ~8 MB of index
+  per job, 256 KiB would be ~32 MB.
+- **`JobStatus` gains `LogBytes`** (wire field, persisted as `log-bytes`). Absent
+  on records written by an older runner, where it reads as 0.
+- **`tie-run logs` of a truncated job** prints the window and names the size it
+  is not showing rather than passing the window off as the whole log; with the
+  job image's DeployKey available it prints the complete log instead.
+
 ## [0.11.1] - 2026-11-30
 
 ### Fixed

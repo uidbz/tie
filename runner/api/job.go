@@ -45,18 +45,22 @@ type JobStatus struct {
 	RunningTime   string
 	Percent       float32
 	Log           string
-	InputHash     string
-	OutputHash    string
-	AppHash       string
-	ErrorMsg      string
-	User          string
-	Filehost      string
-	Status        string
-	ExitReason    string
-	ReqCPU        int
-	ReqRAMMB      int
-	MemCurrentMB  int64
-	MemPeakMB     int64
+	// LogBytes is the size of the job's whole log. The inline Log is bounded
+	// (see runner/joblog), so this is what says how much of it is not shown,
+	// and it is also how the full spill file is found.
+	LogBytes     int64
+	InputHash    string
+	OutputHash   string
+	AppHash      string
+	ErrorMsg     string
+	User         string
+	Filehost     string
+	Status       string
+	ExitReason   string
+	ReqCPU       int
+	ReqRAMMB     int
+	MemCurrentMB int64
+	MemPeakMB    int64
 	// External execution handle: set when a remote batch backend runs the
 	// job, empty when the runner executes it locally. (The wire names
 	// predate this generalization; they are frozen.)
