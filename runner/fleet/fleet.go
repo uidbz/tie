@@ -119,7 +119,27 @@ func (r *Registry) Remove(id string) *api.FleetHost {
 	return nil
 }
 
-// List returns non-removed hosts, optionally active-only, sorted by name.
+// WithoutToken copies a registry entry into the shape that is safe to answer
+// with: the admin token is the credential that gates every runner's admin
+// surface (reload, cert push, image replicate, the registry itself), so it
+// leaves the seed at one moment only — approval, to the caller that is about to
+// put it in that host's config — and in the config echo of the host that owns
+// it. A listing that carried it would collect a fleet's credentials in one
+// request, and a removal has no use at all for the secret of the host being
+// removed.
+func WithoutToken(h *api.FleetHost) *api.FleetHost {
+	if h == nil {
+		return nil
+	}
+	out := *h
+	out.AdminToken = ""
+	return &out
+}
+
+// List returns non-removed hosts, optionally active-only, sorted by name. The
+// entries are copies with the admin token cleared (see WithoutToken): callers
+// that legitimately need a token use Approve, or the register path that hands a
+// host its own config.
 func (r *Registry) List(activeOnly bool) []*api.FleetHost {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -131,7 +151,7 @@ func (r *Registry) List(activeOnly bool) []*api.FleetHost {
 		if activeOnly && h.Status != api.HostActive {
 			continue
 		}
-		out = append(out, h)
+		out = append(out, WithoutToken(h))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

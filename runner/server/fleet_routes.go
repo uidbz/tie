@@ -144,10 +144,12 @@ func (s *Server) fleetHostsHandler(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-// fleetApproveHandler approves a pending host by id and replies the
-// approved entry (including its fresh admin token, which the admin
-// hands to the host out-of-band, or the host picks up by
-// re-registering).
+// fleetApproveHandler approves a pending host by id and replies the approved
+// entry. This is the one reply that carries the host's fresh admin token, and
+// deliberately so: approval is the moment the credential exists, and the caller
+// is the admin who puts it into that host's config (a host that implements the
+// register handshake picks it up there instead, in the config echo it owns).
+// Every other registry reply answers with fleet.WithoutToken.
 func (s *Server) fleetApproveHandler(w http.ResponseWriter, r *http.Request) {
 	s.registryAdmin(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -170,7 +172,9 @@ func (s *Server) fleetApproveHandler(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-// fleetRemoveHandler tombstones a host.
+// fleetRemoveHandler tombstones a host. The reply is the entry without its
+// admin token: the caller asked for a host to stop being part of the fleet, not
+// for the credential that gates that host's admin surface.
 func (s *Server) fleetRemoveHandler(w http.ResponseWriter, r *http.Request) {
 	s.registryAdmin(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -189,7 +193,7 @@ func (s *Server) fleetRemoveHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		jsonResponse(w, h)
+		jsonResponse(w, fleet.WithoutToken(h))
 	})(w, r)
 }
 

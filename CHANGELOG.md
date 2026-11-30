@@ -8,10 +8,6 @@ to follow semantic versioning.
 
 ### Added
 
-## [Unreleased]
-
-### Added
-
 - **Runner config key `RetentionDays`: the runner now enforces its own history
   window.** `Store.ReapRetention` existed but had no caller, so a runner's job
   and pipeline history only ever grew. The scheduler sweeps the store once a day
@@ -49,6 +45,19 @@ to follow semantic versioning.
 
 ### Fixed
 
+- **A fleet listing or a host removal answered with hosts' admin tokens (#187).**
+  `GET /api/fleet/hosts` marshalled the live registry entries and
+  `POST /api/fleet/remove` replied with the tombstoned one, `admin_token`
+  included: one admin-authenticated request collected the admin credential of
+  every runner in the fleet, and a routine `tie-fleet hosts remove <id>` — which
+  prints the seed's reply — put a retired host's credential on the operator's
+  terminal. The token now leaves the seed at exactly one moment, when it is
+  minted (the approve reply), plus the config echo of the host that owns it.
+  `Registry.List` answers with copies cleared of it, so no future caller can
+  marshal a listing that carries it; the registry itself and its 0600 file keep
+  it, because that is what the host authenticates with. The comment on
+  `api.FleetHost` and the API docs already said a listing does not carry it, so
+  this is drift corrected rather than a change of policy.
 - **The runner's job-log window was read without the config lock.** The
   scheduler's `MaxInlineLog` accessor closed over the config struct directly, so
   a reload swapping `MaxInlineLogKB` raced a job starting. It now reads through

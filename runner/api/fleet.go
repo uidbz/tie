@@ -68,8 +68,10 @@ type RegisterReply struct {
 }
 
 // FleetHost is one entry of the seed's fleet registry, as listed by
-// GET /api/fleet/hosts (AdminToken gated). AdminToken is omitted unless the
-// listing is meant to bootstrap a joiner's config.
+// GET /api/fleet/hosts (AdminToken gated). AdminToken is the host's own admin
+// credential: it crosses this wire exactly once, in the POST /api/fleet/approve
+// reply at the moment it is minted, and in the config echo of the host that
+// owns it. Listings and removals answer with it cleared.
 type FleetHost struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`

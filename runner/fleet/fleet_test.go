@@ -83,6 +83,55 @@ func TestRegistryLifecycle(t *testing.T) {
 	}
 }
 
+// The admin token gates every runner's admin surface (reload, cert push, image
+// replicate, the registry itself), so the registry's read side must not hand it
+// out: a listing that carried it would collect a fleet's credentials in one
+// request. The stored entry has to keep the token, or the host that owns it can
+// no longer authenticate — hence a copy rather than an edit in place.
+func TestRegistryKeepsTheTokenButDoesNotListIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fleet-registry.json")
+	r := Load(path)
+
+	pending := r.AddPending("bravo", "http://b:1163", []string{"CPUv1"})
+	approved := r.Approve(pending.ID)
+	if approved == nil || len(approved.AdminToken) != 24 {
+		t.Fatalf("approval must mint the token: %+v", approved)
+	}
+	token := approved.AdminToken
+
+	for _, h := range r.List(false) {
+		if h.AdminToken != "" {
+			t.Errorf("listing carried admin_token for %s", h.Name)
+		}
+	}
+	if only := r.List(true); len(only) != 1 || only[0].AdminToken != "" {
+		t.Errorf("activeOnly listing carried a token: %+v", only)
+	}
+	if WithoutToken(approved) == approved {
+		t.Error("WithoutToken must answer with a copy, not the stored entry")
+	}
+	// The copies did not reach back into the registry: the host still holds its
+	// credential, in memory and in the file.
+	if err := r.Save(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), token) {
+		t.Error("the registry file lost the token: that host can no longer authenticate")
+	}
+	if reloaded := Load(path); len(reloaded.List(false)) != 1 || reloaded.List(false)[0].AdminToken != "" {
+		t.Errorf("a reloaded registry listed a token: %+v", reloaded.List(false))
+	}
+	// Remove hands back the live entry; the handler answers with the redacted
+	// copy, which is what the wire test pins.
+	if removed := r.Remove(pending.ID); removed == nil || removed.AdminToken != token {
+		t.Errorf("Remove should report the entry it tombstoned: %+v", removed)
+	}
+}
+
 func TestJoin(t *testing.T) {
 	var posts atomic.Int32
 	seed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
