@@ -6,6 +6,8 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-11-30
+
 ### Added
 
 - **A job's complete container log is a file beside the store, served by
