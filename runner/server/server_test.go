@@ -92,6 +92,7 @@ type harnessCfg struct {
 	hostConfig   func(*api.FleetHost) any
 	dockerBin    string
 	filehost     string
+	statsTimeout time.Duration
 }
 
 type harness struct {
@@ -177,6 +178,7 @@ func newHarness(t *testing.T, cfg harnessCfg) *harness {
 		FleetSeed:       func() string { return cfg.seedURL },
 		Backends:        func() []string { return cfg.backends },
 		Capabilities:    func() []string { return caps },
+		StatsTimeout:    func() time.Duration { return cfg.statsTimeout },
 		ScheduleCount:   func() int { return cfg.scheduleCnt },
 		ExtDir:          func() string { return cfg.extDir },
 		TLSCertPath:     func() string { return h.certPath },
@@ -388,6 +390,79 @@ func TestQueueAndCapacityEndpoints(t *testing.T) {
 	}
 	if stats.Total != 2 {
 		t.Errorf("store stats total: %+v", stats)
+	}
+}
+
+// A fleet answer has to say what it could not ask. A peer that is down used to
+// leave its numbers out with nothing in the reply to say so — the operator found
+// out by noticing the fleet looked smaller than it is, after waiting for the
+// peer that never answers.
+func TestStatsFleetFanOutNamesMissingBackends(t *testing.T) {
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(api.JobStats{Total: 40, Succeeded: 40, ProdJobs: 40})
+	}))
+	t.Cleanup(healthy.Close)
+	down := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	down.Close() // connection refused from here on
+
+	h := newHarness(t, harnessCfg{
+		backends:     []string{down.URL, healthy.URL},
+		statsTimeout: 200 * time.Millisecond,
+	})
+	h.st.UpsertJob(&api.JobStatus{JobID: "local-1", Status: api.StatusDone, Handler: "x:v1"})
+
+	start := time.Now()
+	rec := h.do(http.MethodGet, "/api/stats", "", "", "")
+	elapsed := time.Since(start)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stats: %d %s", rec.Code, rec.Body.String())
+	}
+	var reply api.StatsReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Total != 41 {
+		t.Errorf("Total = %d, want 41 (this runner's 1 plus the healthy peer's 40): %s", reply.Total, rec.Body.String())
+	}
+	if len(reply.MissingBackends) != 1 {
+		t.Fatalf("MissingBackends = %+v, want the down peer named once", reply.MissingBackends)
+	}
+	if reply.MissingBackends[0].Backend != down.URL {
+		t.Errorf("named %q, want %q", reply.MissingBackends[0].Backend, down.URL)
+	}
+	if reply.MissingBackends[0].Reason == "" {
+		t.Error("the reply names the backend but says nothing about why")
+	}
+	if elapsed > time.Second {
+		t.Errorf("one down backend cost %v; it gets a %v deadline and the fan-out is concurrent",
+			elapsed, 200*time.Millisecond)
+	}
+}
+
+// local=true asks nothing of the fleet, so there is nothing that could be
+// missing — and the answer stays the plain aggregate older clients read.
+func TestStatsLocalSkipsTheFanOut(t *testing.T) {
+	down := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	down.Close()
+
+	h := newHarness(t, harnessCfg{backends: []string{down.URL}})
+	h.st.UpsertJob(&api.JobStatus{JobID: "local-1", Status: api.StatusDone, Handler: "x:v1"})
+
+	rec := h.do(http.MethodGet, "/api/stats?local=true", "", "", "")
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc["MissingBackends"]; ok {
+		t.Errorf("a local answer carries a fleet report: %s", rec.Body.String())
+	}
+	var stats api.JobStats
+	if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.Total != 1 {
+		t.Errorf("local Total = %d, want 1: %s", stats.Total, rec.Body.String())
 	}
 }
 

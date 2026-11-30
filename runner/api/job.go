@@ -112,6 +112,32 @@ type JobStats struct {
 	ActiveUsers map[string][]string `json:",omitempty"`
 }
 
+// StatsReply is what GET /api/stats answers when it has fanned out to the
+// fleet: the merged aggregate plus the fan-out's own report. The aggregate is
+// embedded, so every field a client already reads stays exactly where it was;
+// what is new is MissingBackends. Merged numbers that quietly leave a runner
+// out are the failure mode this exists for — a partial fleet answer reads
+// exactly like a whole one.
+type StatsReply struct {
+	JobStats
+	// MissingBackends names the backends whose numbers are not in this answer
+	// and says why, in backend order. It is absent when nothing was asked
+	// (local=true) and when every backend answered. The name is deliberate:
+	// the embedded JobStats already has "Failed", the count of failed jobs, and
+	// a field of that name here would win the wire key and silently eat that
+	// count.
+	MissingBackends []MissingBackend `json:",omitempty"`
+}
+
+// MissingBackend is one backend that did not contribute to a fleet stats
+// answer. Reason is deliberately short and operator-facing rather than the raw
+// transport error: /api/stats needs no credential, and a transport error quotes
+// the backend URL back. The detail goes to the runner's log.
+type MissingBackend struct {
+	Backend string
+	Reason  string
+}
+
 type MonthCount struct {
 	Month string
 	Count int

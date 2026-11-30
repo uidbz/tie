@@ -164,8 +164,22 @@ fleet-wide expiry monitor.
 ### stats — GET /api/stats
 
 Query `since` (see conventions) and `local=true` to skip the fleet merge.
-→ `JobStats` (`stats.json`). Servers merge peer stats; `ActiveUsers` maps
-month → user list for cross-runner dedup and is omitted when empty.
+A local answer is `JobStats` (`stats.json`). A fleet answer is `StatsReply`
+(`stats-reply.json`): the same aggregate, embedded, plus `MissingBackends` —
+each peer that did not contribute and why (`not reachable`, `no answer before
+the deadline`, `status 503`, `unreadable reply`). Servers merge peer stats;
+`ActiveUsers` maps month → user list for cross-runner dedup and is omitted when
+empty.
+
+The fan-out asks every peer at the same time, each with its own deadline
+(`dispatch.StatsTimeout`, 8 s; a binary may override it through
+`Deps.StatsTimeout`), so one host that accepts connections and never answers
+costs one deadline instead of the request. That is the whole reason the field
+exists: a merge that silently leaves a runner out is indistinguishable from a
+fleet that size, and the failure it replaced was a 60 s wait for a dead peer
+with no mention of which peer it had waited for. Servers that fan out in turn
+(dead peer behind a live one) pay the deadline per level, which is why the
+reply names the level it gave up on.
 
 ### capabilities — GET-or-POST /api/capabilities
 

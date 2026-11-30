@@ -57,7 +57,7 @@ var Routes = []Route{
 	{Method: "POST", Pattern: "/api/fleet/approve", Access: AccessAdmin, Summary: "approve a pending host", Doc: "fleet-registry"},
 	{Method: "POST", Pattern: "/api/fleet/remove", Access: AccessAdmin, Summary: "tombstone a host", Doc: "fleet-registry"},
 	{Method: "POST", Pattern: "/api/cert", Access: AccessAdmin, Summary: "remote TLS cert install + hot swap, no restart", Doc: "cert"},
-	{Method: "GET", Pattern: "/api/stats", Access: AccessPublic, Summary: "aggregate job history (JobStats); query: since, local", Doc: "stats"},
+	{Method: "GET", Pattern: "/api/stats", Access: AccessPublic, Summary: "aggregate job history (StatsReply: JobStats + MissingBackends); query: since, local", Doc: "stats"},
 	{Method: "", Pattern: "/api/capabilities", Access: AccessPublic, Summary: "capabilities, resource pool, build info, cert expiry", Doc: "capabilities"},
 	{Method: "POST", Pattern: "/api/reload", Access: AccessAdmin, Summary: "hot config reload (absent AdminToken disables the endpoint)", Doc: "reload"},
 	{Method: "GET", Pattern: "/api/images", Access: AccessPublic, Summary: "deployed images (never DeployKeys)", Doc: "images"},
