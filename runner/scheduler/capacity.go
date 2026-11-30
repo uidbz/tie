@@ -73,8 +73,12 @@ func detectHostGPU() int {
 var nvidiaSMIBin = "nvidia-smi"
 
 // StartCleanUp runs CleanUp on an interval until Stop (or the process
-// exits). The durable store trims independently by retention policy.
+// exits). The same loop drives the durable store's retention sweep: the live
+// records go away on this interval, the history they came from once a day
+// (reapInterval). Both are retention, and an operator who configured a window
+// expects the runner to enforce it without a second cron entry.
 func (m *Manager) StartCleanUp(interval time.Duration) {
+	every := reapInterval // read once, here: a test may set it for its own manager
 	go func() {
 		t := time.NewTicker(interval)
 		defer t.Stop()
@@ -84,6 +88,7 @@ func (m *Manager) StartCleanUp(interval time.Duration) {
 				return
 			case <-t.C:
 				m.CleanUp()
+				m.reapStoreIfDue(time.Now(), every)
 			}
 		}
 	}()

@@ -95,6 +95,13 @@ type Config struct {
 	// starting after the reload. nil or 0 uses joblog.DefaultMaxInline. The
 	// complete log always goes to the store's spill file.
 	MaxInlineLog func() int
+	// RetentionDays is how much job and pipeline history the durable store
+	// keeps, in days: an operator's policy, enforced by StartCleanUp once a
+	// day (see ReapHistory). Like MaxInlineLog it is a function so a hot
+	// reload applies to the sweep after it. nil or 0 keeps history forever,
+	// which is the default: deleting an operator's job history is not a
+	// decision the scheduler should make on its own.
+	RetentionDays func() int
 }
 
 // Manager is the scheduler proper: the live job map, the queue, the
@@ -118,6 +125,10 @@ type Manager struct {
 	usedGPU   int
 
 	wake chan struct{} // buffered(1); pokes the admission loop
+
+	// lastReap is when the durable store was last swept for history past the
+	// retention window (guarded by mu; see reapStoreIfDue).
+	lastReap time.Time
 
 	stopOnce sync.Once
 	stop     chan struct{}

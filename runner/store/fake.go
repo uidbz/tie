@@ -274,7 +274,7 @@ func (f *Fake) ReapRetention(keepDays int) (int, int, error) {
 	cutoff := time.Now().Unix() - int64(keepDays)*86400
 	jobs, pipes := 0, 0
 	for id, a := range f.jobs {
-		if parseInt(a[relCreated]) < cutoff {
+		if parseInt(a[relCreated]) < cutoff && !liveStatus(a[relStatus]) {
 			delete(f.jobs, id)
 			if f.logDir != "" {
 				_ = os.Remove(filepath.Join(f.logDir, logFileName(id)))
@@ -283,7 +283,7 @@ func (f *Fake) ReapRetention(keepDays int) (int, int, error) {
 		}
 	}
 	for id, a := range f.pipelines {
-		if parseInt(a[relCreated]) < cutoff {
+		if parseInt(a[relCreated]) < cutoff && !liveStatus(a[relStatus]) {
 			for _, name := range stepNames(a) {
 				delete(f.steps, stepKey(id, name))
 			}

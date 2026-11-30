@@ -122,7 +122,7 @@ func TestConfigEchoKeySet(t *testing.T) {
 	want := []string{
 		"Address", "TLSCert", "TLSKey", "Filehost", "Store", "DockerRegistry",
 		"Capabilities", "Backends", "BuildArgs", "DeployedImages", "DebugLogging",
-		"JobDBPath", "DefaultJobMemoryMB", "MaxInlineLogKB", "TotalCPU", "TotalRAMMB", "TotalGPU",
+		"JobDBPath", "DefaultJobMemoryMB", "MaxInlineLogKB", "RetentionDays", "TotalCPU", "TotalRAMMB", "TotalGPU",
 		"JobTypeSpecs", "AdminToken", "FleetJoinToken", "FleetSeed", "FileServer",
 	}
 	if len(doc) != len(want) {
