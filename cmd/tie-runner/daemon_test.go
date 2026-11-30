@@ -46,6 +46,8 @@ func TestConfigRoundTrip(t *testing.T) {
 		DeployedImages:     []images.Image{{Name: "tool:v2", DeployKey: "k", IsService: true, ServiceExternalPort: 9999}},
 		JobDBPath:          "jobs",
 		DefaultJobMemoryMB: 4096,
+		MaxInlineLogKB:     96,
+		RetentionDays:      30,
 		TotalCPU:           16,
 		JobTypeSpecs:       map[string]executor.Spec{"CPUv1Big": {CPU: 16, RAMMB: 65536, GPU: 0}},
 		AuthUser:           "tie",
@@ -81,6 +83,11 @@ func TestConfigRoundTrip(t *testing.T) {
 	if fresh.FleetJoinToken != "join" || fresh.ExtDir != "/scratch" {
 		t.Errorf("fleet/seam fields lost: %+v", &fresh)
 	}
+	// The two history-shaping numbers: an operator's budget per job and their
+	// window over the store.
+	if fresh.MaxInlineLogKB != 96 || fresh.RetentionDays != 30 {
+		t.Errorf("log window / retention window lost: %d / %d", fresh.MaxInlineLogKB, fresh.RetentionDays)
+	}
 	if !fresh.FileServer.Enabled || fresh.FileServer.Dir != "pub" || fresh.FileServer.HTTPAddress != ":8080" {
 		t.Errorf("FileServer section lost: %+v", fresh.FileServer)
 	}
@@ -95,13 +102,14 @@ func TestValidateConfigWarnings(t *testing.T) {
 	fresh.Capabilities = []string{"CPUv1", "NopeV1", "WebserviceV1"}
 	fresh.JobTypeSpecs = map[string]executor.Spec{"CPUv1Huge": {CPU: 1_000_000}}
 	fresh.Backends = []string{"a:1163", "", "a:1163"}
+	fresh.RetentionDays = -1
 
 	var sb strings.Builder
 	for _, w := range validateConfig(&fresh) {
 		sb.WriteString(w + "\n")
 	}
 	joined := sb.String()
-	for _, want := range []string{`"NopeV1"`, "CPUv1Huge", "empty entry", "more than once"} {
+	for _, want := range []string{`"NopeV1"`, "CPUv1Huge", "empty entry", "more than once", "RetentionDays -1"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("warning set missing %q:\n%s", want, joined)
 		}
@@ -158,6 +166,51 @@ func TestReloadConfigSwapsHotFields(t *testing.T) {
 	}
 }
 
+// The retention window reloads like the log window does: the scheduler reads it
+// per sweep through an accessor, so a change lands on the next sweep rather than
+// needing a restart. 0 means keep everything, which is not the same decision as
+// a number — this key deletes data, so both directions have to work.
+func TestReloadConfigSwapsRetentionDays(t *testing.T) {
+	withScratchConfig(t)
+	config.Capabilities = []string{"CPUv1"}
+	if err := config.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if got := retentionDaysAccess(); got != 0 {
+		t.Fatalf("unconfigured RetentionDays = %d, want 0 (keep everything)", got)
+	}
+
+	b, err := os.ReadFile(configFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := strings.Replace(string(b), "RetentionDays = 0", "RetentionDays = 30", 1)
+	if on == string(b) {
+		t.Fatalf("edit did not apply, file was:\n%s", b)
+	}
+	if err := os.WriteFile(configFileName, []byte(on), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := reloadConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if got := retentionDaysAccess(); got != 30 {
+		t.Errorf("RetentionDays not swapped: got %d, want 30", got)
+	}
+
+	// Closing the window closes it: 0 is "keep everything", not "the last
+	// window still applies".
+	if err := os.WriteFile(configFileName, []byte(strings.Replace(on, "RetentionDays = 30", "RetentionDays = 0", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := reloadConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if got := retentionDaysAccess(); got != 0 {
+		t.Errorf("RetentionDays = 0 reads %d, want 0", got)
+	}
+}
+
 func TestSaveDeployedImagesRewritesConfig(t *testing.T) {
 	withScratchConfig(t)
 
@@ -193,6 +246,7 @@ func TestBuildHostConfig(t *testing.T) {
 	config.Store = "results"
 	config.DockerRegistry = "registry:5000"
 	config.AuthUser = "tie"
+	config.RetentionDays = 30
 	fleetReg = fleet.Load(filepath.Join(t.TempDir(), "fleet-registry.json"))
 	a := fleetReg.AddPending("seed", "https://seed:1163", []string{"CPUv1"})
 	fleetReg.Approve(a.ID)
@@ -213,6 +267,9 @@ func TestBuildHostConfig(t *testing.T) {
 	}
 	if c.AuthUser != "tie" {
 		t.Errorf("auth user not inherited: %q", c.AuthUser)
+	}
+	if c.RetentionDays != 30 {
+		t.Errorf("history window not inherited: %d, want 30 (a host that keeps everything is the one that grows without bound)", c.RetentionDays)
 	}
 	if c.FleetJoinToken != "" {
 		t.Error("new host must not be a seed")

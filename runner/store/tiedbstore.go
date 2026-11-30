@@ -382,7 +382,7 @@ func (t *tieDB) ReapRetention(keepDays int) (int, int, error) {
 	}
 	cutoff := time.Now().Unix() - int64(keepDays)*86400
 	jobs := 0
-	for _, key := range createdKeysBefore(t.jobs, cutoff) {
+	for _, key := range reapableKeys(t.jobs, createdKeysBefore(t.jobs, cutoff)) {
 		if err := deleteSubject(t.jobs, key); err != nil {
 			return jobs, 0, err
 		}
@@ -397,7 +397,7 @@ func (t *tieDB) ReapRetention(keepDays int) (int, int, error) {
 		jobs++
 	}
 	pipes := 0
-	for _, key := range createdKeysBefore(t.pipelines, cutoff) {
+	for _, key := range reapableKeys(t.pipelines, createdKeysBefore(t.pipelines, cutoff)) {
 		rows := t.pipelines.ExpandKeys([]string{key}, relStep)
 		if len(rows) > 0 {
 			var names []string
@@ -428,6 +428,24 @@ func createdKeysBefore(col *tiedb.Collection, beforeUnix int64) []string {
 		}
 	}
 	return keys
+}
+
+// reapableKeys keeps only the candidates that are history rather than live
+// work (see liveStatus). Reading one relation across the candidate set is the
+// cheap way to tell: the relation filter keeps the big fields out of the read.
+func reapableKeys(col *tiedb.Collection, keys []string) []string {
+	if len(keys) == 0 {
+		return nil
+	}
+	status := fetchFields(col, keys, []string{relStatus})
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if liveStatus(status[k][relStatus]) {
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
 }
 
 // deleteSubject removes every triple under a subject in one batch.

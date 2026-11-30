@@ -27,6 +27,7 @@ var fixtureRoundTrips = map[string]func() any{
 	"services.json":         func() any { return new(map[string]TaskInfo) },
 	"images.json":           func() any { return new([]ImageInfo) },
 	"stats.json":            func() any { return new(JobStats) },
+	"stats-reply.json":      func() any { return new(StatsReply) },
 	"pipeline-request.json": func() any { return new(PipelineRequest) },
 	"pipeline.json":         func() any { return new(Pipeline) },
 	"resume-request.json":   func() any { return new(ResumeRequest) },
@@ -122,7 +123,7 @@ func TestConfigEchoKeySet(t *testing.T) {
 	want := []string{
 		"Address", "TLSCert", "TLSKey", "Filehost", "Store", "DockerRegistry",
 		"Capabilities", "Backends", "BuildArgs", "DeployedImages", "DebugLogging",
-		"JobDBPath", "DefaultJobMemoryMB", "MaxInlineLogKB", "TotalCPU", "TotalRAMMB", "TotalGPU",
+		"JobDBPath", "DefaultJobMemoryMB", "MaxInlineLogKB", "RetentionDays", "TotalCPU", "TotalRAMMB", "TotalGPU",
 		"JobTypeSpecs", "AdminToken", "FleetJoinToken", "FleetSeed", "FileServer",
 	}
 	if len(doc) != len(want) {

@@ -57,6 +57,15 @@ type ServerConfig struct {
 	// what it holds (measured), and an uncapped log is a cost charged to
 	// every request that touches the job.
 	MaxInlineLogKB int
+	// RetentionDays is how many days of job and pipeline history the store
+	// keeps: 30 keeps the last 30 days of finished history and drops the rest,
+	// along with the log files of the jobs it drops. 0 (the default) keeps
+	// everything — an empty key is not the same decision as a number, so this
+	// one is opt-in. Hot-reloaded: the runner checks on its cleanup tick and
+	// sweeps at most once a day, so a change lands on the next sweep. Records
+	// still queued or running are not history and are never dropped, however
+	// old they are.
+	RetentionDays int
 	// TotalCPU/TotalRAMMB/TotalGPU are the resource pool the scheduler
 	// admits jobs against. 0 auto-detects from the host at startup.
 	TotalCPU   int
@@ -127,6 +136,17 @@ func cfgStr(get func(c *ServerConfig) string) func() string {
 	}
 }
 
+// cfgInt wraps a number the same way, for the keys the engine reads per use
+// rather than per request. Reading without the lock would race a reload that
+// swaps the very field.
+func cfgInt(get func(c *ServerConfig) int) func() int {
+	return func() int {
+		config.Lock()
+		defer config.Unlock()
+		return get(&config)
+	}
+}
+
 var (
 	filehostAccess     = cfgStr(func(c *ServerConfig) string { return c.Filehost })
 	storeNameAccess    = cfgStr(func(c *ServerConfig) string { return c.Store })
@@ -153,6 +173,10 @@ var (
 		defer config.Unlock()
 		return maps.Clone(config.BuildArgs)
 	}
+	// The two numbers the engine reads per use (per job, per retention
+	// sweep) rather than per request.
+	maxInlineKBAccess   = cfgInt(func(c *ServerConfig) int { return c.MaxInlineLogKB })
+	retentionDaysAccess = cfgInt(func(c *ServerConfig) int { return c.RetentionDays })
 )
 
 // cfgJobTypeSpec resolves a job type against the live JobTypeSpecs map

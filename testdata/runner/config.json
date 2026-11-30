@@ -28,6 +28,7 @@
   "JobDBPath": "/var/lib/tie-runner/jobs.db",
   "DefaultJobMemoryMB": 32768,
   "MaxInlineLogKB": 64,
+  "RetentionDays": 30,
   "TotalCPU": 16,
   "TotalRAMMB": 65536,
   "TotalGPU": 1,

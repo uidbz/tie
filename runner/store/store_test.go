@@ -379,7 +379,9 @@ func TestRetentionReap(t *testing.T) {
 		old := sampleJob("ancient", now-40*day)
 		s.UpsertJob(old)
 		s.UpsertJob(sampleJob("fresh", now))
-		if err := s.InsertPipeline(samplePipeline("ancient-p", now-40*day)); err != nil {
+		ancientPipeline := samplePipeline("ancient-p", now-40*day)
+		ancientPipeline.Status = api.StatusDone // terminal: history by now
+		if err := s.InsertPipeline(ancientPipeline); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.InsertPipeline(samplePipeline("fresh-p", now)); err != nil {
@@ -409,6 +411,54 @@ func TestRetentionReap(t *testing.T) {
 		jobs, pipes, _ = s.ReapRetention(0)
 		if jobs != 0 || pipes != 0 {
 			t.Error("keepDays 0 must be a no-op")
+		}
+	})
+}
+
+// Age makes history, not in-flight work. A record the runner is still waiting
+// on has to outlive the window: deleting it stops an external job being polled
+// after a restart and takes the step graph away from a running pipeline, so a
+// sweep that ate live records would be a reaper that breaks the thing it trims.
+func TestRetentionKeepsLiveRecords(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		now := time.Now().Unix()
+		old := now - 40*day
+
+		running := sampleJob("still-running", old)
+		running.Status = api.StatusRunning
+		running.BatchJobID = "backend-handle" // an external job a restart must resume
+		s.UpsertJob(running)
+
+		stale := sampleJob("finished-long-ago", old)
+		s.UpsertJob(stale) // sampleJob is terminal
+
+		if err := s.InsertPipeline(samplePipeline("still-running-p", old)); err != nil {
+			t.Fatal(err) // samplePipeline is running
+		}
+		done := samplePipeline("finished-long-ago-p", old)
+		done.Status = api.StatusCancelled
+		if err := s.InsertPipeline(done); err != nil {
+			t.Fatal(err)
+		}
+
+		jobs, pipes, err := s.ReapRetention(30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if jobs != 1 || pipes != 1 {
+			t.Errorf("reaped jobs=%d pipelines=%d, want 1/1 (the terminal pair only)", jobs, pipes)
+		}
+		if j, ok := s.GetJob("still-running"); !ok || j.Status != api.StatusRunning {
+			t.Errorf("a running job older than the window did not survive: ok=%v %+v", ok, j)
+		}
+		if p, ok := s.GetPipeline("still-running-p"); !ok || len(p.Steps) != 3 {
+			t.Errorf("a running pipeline did not survive with its steps: ok=%v", ok)
+		}
+		if _, ok := s.GetJob("finished-long-ago"); ok {
+			t.Error("the terminal old job survived")
+		}
+		if _, ok := s.GetPipeline("finished-long-ago-p"); ok {
+			t.Error("the terminal old pipeline survived")
 		}
 	})
 }
