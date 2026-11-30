@@ -128,6 +128,9 @@ func (s *Server) routes() {
 	// shadowed by the /service/* data-plane reverse proxy.
 	s.mux.HandleFunc("/api/run", s.runHandler)
 	s.mux.HandleFunc("/api/status/{jobid}", s.jobStatusHandler)
+	// The complete container log lives in a file beside the store, not in
+	// the job record; this serves it, Range-aware, for followers.
+	s.mux.HandleFunc("GET /api/logs/{jobid}", s.jobLogHandler)
 	s.mux.HandleFunc("GET /api/jobs", s.jobsHandler)
 	s.mux.HandleFunc("DELETE /api/jobs/{jobid}", s.cancelJobHandler)
 	// Pipelines: the runner sequences a whole step graph so the client

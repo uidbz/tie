@@ -15,6 +15,13 @@
   },
   {
     "Method": "GET",
+    "Pattern": "/api/logs/{jobid}",
+    "Access": "deploy-key",
+    "Summary": "one job's complete container log (the record keeps a bounded view); Range supported",
+    "Doc": "logs"
+  },
+  {
+    "Method": "GET",
     "Pattern": "/api/jobs",
     "Access": "public",
     "Summary": "job list; query: since, user, status; no log field",

@@ -72,6 +72,7 @@ func reloadConfig() error {
 	config.BuildArgs = fresh.BuildArgs
 	config.DebugLogging = fresh.DebugLogging
 	config.DefaultJobMemoryMB = fresh.DefaultJobMemoryMB
+	config.MaxInlineLogKB = fresh.MaxInlineLogKB
 	config.AuthUser = fresh.AuthUser
 	config.AdminToken = fresh.AdminToken
 	config.FleetJoinToken = fresh.FleetJoinToken

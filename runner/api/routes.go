@@ -38,6 +38,7 @@ type Route struct {
 var Routes = []Route{
 	{Method: "", Pattern: "/api/run", Access: AccessPublic, Summary: "submit a job (JobRequest to JobStatus); forwards between runners when routing", Doc: "run"},
 	{Method: "", Pattern: "/api/status/{jobid}", Access: AccessPublic, Summary: "job status, forwarded to the owning backend", Doc: "status"},
+	{Method: "GET", Pattern: "/api/logs/{jobid}", Access: AccessDeployKey, Summary: "one job's complete container log (the record keeps a bounded view); Range supported", Doc: "logs"},
 	{Method: "GET", Pattern: "/api/jobs", Access: AccessPublic, Summary: "job list; query: since, user, status; no log field", Doc: "jobs"},
 	{Method: "DELETE", Pattern: "/api/jobs/{jobid}", Access: AccessDeployKey, Summary: "cancel a job (key of its handler image)", Doc: "jobs"},
 	{Method: "POST", Pattern: "/api/pipelines", Access: AccessPublic, Summary: "submit a whole step graph (PipelineRequest to Pipeline)", Doc: "pipelines"},

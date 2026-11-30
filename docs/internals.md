@@ -309,6 +309,14 @@ and reverted (both lost to Go map bucket slack) — is written up in
 another association-index memory change; the GiB-scale structural levers are
 exhausted at the current baseline.
 
+What that baseline means for a caller: a stored value costs roughly 127x its
+size in heap and replays on every load, so one oversized value prices the whole
+collection. The engine cannot make a long value cheap; the caller has to not
+store one. The runner's answer for the one field that can reach hundreds of
+megabytes — a container's log — is a bounded window in the record plus the
+complete bytes in a file beside the store, and it is documented in
+[`job-logs.md`](job-logs.md).
+
 ### Two modes: memory-only vs disk-backed
 
 `NewDB(writeToDisk)` selects the mode for every collection it creates:

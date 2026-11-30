@@ -54,6 +54,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--register" {
 		os.Exit(registerWithSeed(os.Args[2:]))
 	}
+	// One-shot store rebuild (maintenance): reads one store directory and
+	// writes a fresh one. Never starts the daemon.
+	if len(os.Args) > 1 && os.Args[1] == "--rebuild-store" {
+		os.Exit(rebuildStoreCommand(os.Args[2:]))
+	}
 
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
@@ -150,8 +155,11 @@ func main() {
 		TotalRAMMB:  ramMB,
 		TotalGPU:    gpu,
 		ResolveSpec: cfgJobTypeSpec,
-		Filehost:    filehostAccess(),
-		OnFinished:  pipe.JobFinished,
+		// Bytes, not kilobytes: the config key is MaxInlineLogKB. Read per
+		// job so a reload changes the bound for the jobs after it.
+		MaxInlineLog: func() int { return config.MaxInlineLogKB * 1024 },
+		Filehost:     filehostAccess(),
+		OnFinished:   pipe.JobFinished,
 		OnStart: func(job *api.JobStatus) {
 			svc.RegisterTask(job.Handler, api.TaskTypeJob)
 			svc.Activate(job.Handler, api.TaskTypeJob, 0)

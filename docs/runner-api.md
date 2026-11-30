@@ -76,8 +76,29 @@ found). A failed job is a normal 200 record with `Status: failed` and
 ### jobs — GET /api/jobs, DELETE /api/jobs/{jobid}
 
 `GET` → array of `JobStatus` (`jobs-list.json`), newest first, with `Log`
-elided (fetch the log via `/api/status/{jobid}`). `DELETE` cancels; auth =
-DeployKey of the job's handler image.
+elided (fetch the log via `/api/status/{jobid}`, or the complete one from
+`/api/logs/{jobid}`); `LogBytes` is still filled in, so a row says how much
+log it is not showing. `DELETE` cancels; auth = DeployKey of the job's
+handler image.
+
+### logs — GET /api/logs/{jobid}
+
+→ the job's complete container log as `text/plain`. The job record keeps only
+a bounded window of a container's output (`Log`, head + elision marker +
+tail) plus `LogBytes`, the size of the whole log; the bytes themselves are a
+file beside the store and this endpoint serves them (see
+[docs/job-logs.md](job-logs.md)).
+
+`Range` is honored — `Range: bytes=<offset>-` → 206 with `Content-Range`; an
+offset past the end is 416, which is a follower's cue to restart from 0. That
+is the whole economy of following a running job: poll `LogBytes`, then ask for
+the bytes not yet seen. Forwarded to the owning backend, as status is.
+
+Access: DeployKey of the job's handler image (as `DELETE /api/jobs/{jobid}`),
+because the file holds more than the bounded copy status returns
+unauthenticated. 404 when there is no log file for the job — its log stayed
+small enough for the record, it predates this layout, or it has been reaped;
+the record still carries whatever there is.
 
 ### pipelines — POST/GET /api/pipelines, GET/DELETE /api/pipelines/{id}, POST /api/pipelines/{id}/resume
 
