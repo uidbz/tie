@@ -6,6 +6,8 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+## [0.11.3] - 2026-11-30
+
 ### Added
 
 - **Runner config key `RetentionDays`: the runner now enforces its own history
