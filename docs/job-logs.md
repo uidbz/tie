@@ -123,3 +123,9 @@ lowers the bill. Two knobs therefore work together:
 Reference-counting value chunks so a delete can reclaim space is a separate,
 open piece of engine work; until it exists, "rebuild into a fresh directory" is
 the supported answer, and it is a command rather than a manual export.
+
+Two operational details before running it. The rebuild must run as the user that
+owns the store directory: run as root it leaves the new store and its log files
+owned by root, which the runner can then neither read nor write. And rehearsing
+against a *copy* of a store — the source is never written, only read — is the cheap
+way to learn a real store's timing and peak memory before scheduling the swap.

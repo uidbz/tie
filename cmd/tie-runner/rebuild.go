@@ -25,9 +25,12 @@ const rebuildUsage = `usage: tie-runner --rebuild-store <from-dir> <to-dir> [-ke
   -max-inline-log-kb N   log bytes a new record keeps, in kilobytes (0 selects the engine default);
                          anything longer moves to <to-dir>/logs/<job id>.log
 
-Then swap: start the runner with JobDBPath pointing at <to-dir>, and keep the old
-directory aside until the new one has proven itself. The old store is loaded in
-full to be read, so this costs the memory that store already costs at startup.`
+Then swap: stop the runner, point JobDBPath at <to-dir> (or move the directories),
+and keep the old directory aside until the new one has proven itself. The old store
+is loaded in full to be read, so this costs the memory that store already costs at
+startup. Run the command as the user that owns the store directory: a rebuild that
+runs as root leaves the new store and its log files owned by root, and the runner
+cannot then write them.`
 
 func rebuildStoreCommand(args []string) int {
 	fs := flag.NewFlagSet("--rebuild-store", flag.ContinueOnError)
