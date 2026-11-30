@@ -174,8 +174,23 @@ func TestFleetRegistryEndpoints(t *testing.T) {
 	if approved.Status != api.HostActive || len(approved.AdminToken) != 24 {
 		t.Fatalf("approve: %+v", approved)
 	}
+	// The approve reply is the one place the token crosses the wire: it is the
+	// moment the credential is minted, and the caller is the admin who puts it
+	// in that host's config. Everything else has to answer without it.
+	token := approved.AdminToken
 	if rec := h.do(http.MethodPost, "/api/fleet/approve", `{"id":"`+approved.ID+`"}`, "tie", "admintok"); rec.Code != http.StatusNotFound {
 		t.Errorf("approving twice must 404, got %d", rec.Code)
+	}
+
+	// Listing an approved fleet must not hand out the fleet's admin credentials.
+	rec = h.do(http.MethodGet, "/api/fleet/hosts", "", "tie", "admintok")
+	if strings.Contains(rec.Body.String(), "admin_token") || strings.Contains(rec.Body.String(), token) {
+		t.Errorf("host listing carried an admin token: %s", rec.Body.String())
+	}
+	hosts = nil
+	json.Unmarshal(rec.Body.Bytes(), &hosts)
+	if len(hosts) != 1 || hosts[0].AdminToken != "" {
+		t.Errorf("listing carried a token: %s", rec.Body.String())
 	}
 
 	// Re-registering the approved URL comes back active; without a
@@ -189,6 +204,11 @@ func TestFleetRegistryEndpoints(t *testing.T) {
 	rec = h.do(http.MethodPost, "/api/fleet/remove", `{"id":"`+approved.ID+`"}`, "tie", "admintok")
 	if rec.Code != http.StatusOK {
 		t.Errorf("remove: %d", rec.Code)
+	}
+	// A tombstone reply has no use for the credential of the host being
+	// removed — and this is the reply an operator's shell prints verbatim.
+	if strings.Contains(rec.Body.String(), "admin_token") || strings.Contains(rec.Body.String(), token) {
+		t.Errorf("the removal reply carried the removed host's admin token: %s", rec.Body.String())
 	}
 	rec = h.do(http.MethodGet, "/api/fleet/hosts", "", "tie", "admintok")
 	hosts = nil

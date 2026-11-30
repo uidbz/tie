@@ -151,8 +151,11 @@ protocol). `RegisterReply` (`register-reply.json`) returns `status`
 (`config.json`) so the joiner can write its own configuration. Host
 listing/approval/removal need the AdminToken; non-seed runners proxy these
 to the seed. `FleetHost` entries (`fleet-hosts.json`): pending/active/
-removed. `admin_token` is included in a listing only when it is meant to
-bootstrap a joiner.
+removed. `admin_token` — that host's own admin credential, the one that gates
+its reload/cert/replicate/registry surface — crosses this wire exactly once: in
+the approve reply, at the moment it is minted, plus the config echo of the host
+that owns it. Listings and removals answer with it cleared; a listing that
+carried it would collect a fleet's credentials in one request.
 
 ### cert — POST /api/cert
 

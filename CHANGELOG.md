@@ -6,6 +6,22 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A fleet listing or a host removal answered with hosts' admin tokens (#187).**
+  `GET /api/fleet/hosts` marshalled the live registry entries and
+  `POST /api/fleet/remove` replied with the tombstoned one, `admin_token`
+  included: one admin-authenticated request collected the admin credential of
+  every runner in the fleet, and a routine `tie-fleet hosts remove <id>` — which
+  prints the seed's reply — put a retired host's credential on the operator's
+  terminal. The token now leaves the seed at exactly one moment, when it is
+  minted (the approve reply), plus the config echo of the host that owns it.
+  `Registry.List` answers with copies cleared of it, so no future caller can
+  marshal a listing that carries it; the registry itself and its 0600 file keep
+  it, because that is what the host authenticates with. The comment on
+  `api.FleetHost` and the API docs already said a listing does not carry it, so
+  this is drift corrected rather than a change of policy.
+
 ## [0.11.2] - 2026-11-30
 
 ### Added
