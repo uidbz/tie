@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/), and the project aims
 to follow semantic versioning.
 
+## [0.11.1] - 2026-11-30
+
+### Fixed
+
+- **fleetcmd rollout: the binary and the runner config roll back as one
+  pair.** A failed health check restored the `.prev` binary but left the
+  config the new binary required (a store directory replacing a legacy
+  database file) — the restored old binary could not open it and
+  crash-looped. The swap now snapshots the config as `.rollout-bak`
+  alongside `.prev`; rollback restores both before restarting the service.
+
+### Changed
+
+- **fleetcmd rollout: `-health-wait` flag (default 5 min).** A runner that
+  imports a large job store loads it before the API listener opens (41 s
+  measured for a 620 MB store), so the fixed ~30 s window declared healthy
+  cutovers failed.
+
 ## [0.11.0] - 2026-11-27
 
 Runner-engine parity ports (#178), each with a regression test.
