@@ -108,10 +108,18 @@ Deleting a job removes the records that point at its values; it does not return
 the space those values occupied, because the store keeps no reference count on
 value chunks and never compacts. So a store that once held an oversized log
 pays for it on every start until it is rebuilt, and retention alone never
-lowers the bill. Two knobs therefore work together:
+lowers the bill. Three knobs therefore work together:
 
 - **The ingest cap** (above) stops oversized values being written in the first
   place, which is what keeps a long-lived store cheap.
+- **`RetentionDays` in the runner config** makes the runner enforce its own
+  history window: it sweeps the store for job and pipeline records older than
+  the window, and a reaped job's log file is removed with its record. Records
+  still queued or running are not history and survive any window, however old
+  they are. The sweep runs once a day, on the runner's cleanup tick, and the
+  first one lands on the first tick after startup — a runner restarted more
+  often than daily still enforces its policy. `RetentionDays` is hot-reloaded,
+  and a change applies to the next sweep.
 - **`tie-runner --rebuild-store <from> <to> [-keep-days N]`** writes the records
   still wanted into a fresh directory and reports the byte counts before and
   after. It is also where a job whose log predates the cap gets retired: the
@@ -120,9 +128,20 @@ lowers the bill. Two knobs therefore work together:
   that store already costs at startup — run it where the memory is, with the
   runner stopped.
 
+Say plainly what a sweep does and does not buy, because the difference is
+measured, not theoretical. Sweeping removes the *records*: the job stops
+appearing in lists and statistics, and nothing new is written about it. It does
+not shrink the file, and it does not lower what loading the store costs, because
+the bytes of a value that any record once used stay in the index (measured: a
+store whose oversized log triple was wiped kept its 620 MB, its 9.6 M index
+levels, and its 44 s load). Only a rebuild moves those bytes. So a window is
+what keeps a store from growing further; a rebuild is what pays back what
+already grew.
+
 Reference-counting value chunks so a delete can reclaim space is a separate,
-open piece of engine work; until it exists, "rebuild into a fresh directory" is
-the supported answer, and it is a command rather than a manual export.
+open piece of engine work (#182); until it exists, "rebuild into a fresh
+directory" is the supported answer, and it is a command rather than a manual
+export.
 
 Two operational details before running it. The rebuild must run as the user that
 owns the store directory: run as root it leaves the new store and its log files

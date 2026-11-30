@@ -8,6 +8,23 @@ to follow semantic versioning.
 
 ### Added
 
+## [Unreleased]
+
+### Added
+
+- **Runner config key `RetentionDays`: the runner now enforces its own history
+  window.** `Store.ReapRetention` existed but had no caller, so a runner's job
+  and pipeline history only ever grew. The scheduler sweeps the store once a day
+  from its cleanup loop (`scheduler.ReapHistory`), and a reaped job's spilled log
+  file is removed with its record. Records still queued or running are not
+  history and survive any window however old they are — deleting the record of
+  live work strands it: an external job whose record is gone is not resumed for
+  polling after a restart, and a running pipeline loses the step graph its
+  sequencer is advancing. The window is hot-reloaded and applies to the next
+  sweep; the first sweep lands on the first cleanup tick after startup, so a
+  runner restarted more often than daily still enforces its policy. Unset (or 0)
+  keeps everything, as before: pruning an operator's history is their decision,
+  not the scheduler's.
 - **`GET /api/stats` now names the fleet peers it could not hear (#180).** A
   fleet answer is `StatsReply`: the merged aggregate exactly as before, embedded,
   plus `MissingBackends` — each backend whose numbers are absent and why (`not
@@ -29,6 +46,14 @@ to follow semantic versioning.
   fleet still counts. Answers are collected per backend rather than as they
   arrive, because the merge pools averages pairwise and two identical requests
   must not give two different averages.
+
+### Fixed
+
+- **The runner's job-log window was read without the config lock.** The
+  scheduler's `MaxInlineLog` accessor closed over the config struct directly, so
+  a reload swapping `MaxInlineLogKB` raced a job starting. It now reads through
+  the same locked accessor as every other hot-swapped value (a `cfgInt` wrapper
+  added for it and `RetentionDays`).
 
 ## [0.11.2] - 2026-11-30
 

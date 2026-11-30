@@ -157,7 +157,11 @@ func main() {
 		ResolveSpec: cfgJobTypeSpec,
 		// Bytes, not kilobytes: the config key is MaxInlineLogKB. Read per
 		// job so a reload changes the bound for the jobs after it.
-		MaxInlineLog: func() int { return config.MaxInlineLogKB * 1024 },
+		MaxInlineLog: func() int { return maxInlineKBAccess() * 1024 },
+		// Days, straight from the key: read per sweep, so a reload applies to
+		// the next one. 0 keeps history, which is why there is no default
+		// here — pruning is the operator's call (see scheduler.ReapHistory).
+		RetentionDays: retentionDaysAccess,
 		Filehost:     filehostAccess(),
 		OnFinished:   pipe.JobFinished,
 		OnStart: func(job *api.JobStatus) {
@@ -169,6 +173,15 @@ func main() {
 			svc.UnregisterTask(job.Handler)
 		},
 	})
+	// Say what this runner does with its own past: prune it on a window, or
+	// keep every record it has ever written. The difference is invisible until
+	// one of them costs gigabytes, so it goes in the startup log.
+	if days := retentionDaysAccess(); days > 0 {
+		slog.Info("Job history retention active", "keep_days", days,
+			"sweep", "on the cleanup loop, at most once a day")
+	} else {
+		slog.Info("Job history retention off: this runner keeps all of its job history")
+	}
 	jobman.StartCleanUp(time.Hour)
 
 	// After the scheduler is up, since resuming a pipeline submits its
