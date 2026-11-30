@@ -4,7 +4,20 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/), and the project aims
 to follow semantic versioning.
 
-## [0.11.1] - 2026-11-30
+## [Unreleased]
+
+### Fixed
+
+- **Tag queries that ask "which subjects hold this relation" no longer pay for
+  the longest value in the collection (#180).** `HasRelation` (and a full
+  export) walked every value-trie level, and the level count follows the longest
+  value: one 230 MB value grew 9.6 M levels, so enumerating 1,395 triples took
+  2.6 s — repeatable, and it dominated the list and statistics endpoints. The
+  walk now stops at one level past the deepest level a forward association was
+  ever stored at (rebuilt on load, monotone across deletes): the same scan
+  measures 30 µs on that store. Long values still cost their size to store; that
+  is tracked separately.
+
 
 ### Fixed
 
