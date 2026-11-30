@@ -58,7 +58,9 @@ type Store interface {
 	ListRunningPipelines() ([]*api.Pipeline, error)
 
 	// ReapRetention deletes job and pipeline history older than keepDays
-	// (0 disables). It returns how many of each were removed.
+	// (0 disables). Records that are still queued or running are not history
+	// yet, so they survive any window (see liveStatus). It returns how many of
+	// each were removed.
 	ReapRetention(keepDays int) (jobs, pipelines int, err error)
 
 	// JobLogPath is where the full log of a job spills to, whether or not
@@ -421,6 +423,21 @@ func applyStatusFlags(j *api.JobStatus) {
 func parseInt(s string) int64 {
 	v, _ := strconv.ParseInt(s, 10, 64)
 	return v
+}
+
+// liveStatus reports whether a stored status is not history yet: queued and
+// running (and, to be safe, anything unrecognized) belong to work still in
+// flight. The retention sweep keeps those however old they are, because
+// deleting the record of live work strands it — an external job whose record is
+// gone is not restored for polling after a restart, and a running pipeline
+// loses the step graph its sequencer is advancing. Age makes history; it does
+// not make in-flight work historical.
+func liveStatus(status string) bool {
+	switch status {
+	case api.StatusDone, api.StatusFailed, api.StatusCancelled:
+		return false
+	}
+	return true
 }
 
 // month formats a unix time the way the aggregate endpoints report months
