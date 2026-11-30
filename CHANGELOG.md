@@ -38,6 +38,12 @@ to follow semantic versioning.
 - **`tie-run logs` of a truncated job** prints the window and names the size it
   is not showing rather than passing the window off as the whole log; with the
   job image's DeployKey available it prints the complete log instead.
+- **Minimum Go is 1.27.4.** The stdlib advisory GO-2026-6859 (a panic in
+  `http.MaxBytesReader`) is fixed only in 1.27.4, and `govulncheck` — part of
+  `make check` — flagged every module below it, so CI could not go green. The
+  `go` directive names the minimum, not a recommendation: building with an
+  older installed toolchain now needs `GOTOOLCHAIN=auto` (the default) to fetch
+  it, as CI's `go-version-file: go.mod` does.
 
 ### Fixed
 
