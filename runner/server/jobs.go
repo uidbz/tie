@@ -211,13 +211,20 @@ func (s *Server) jobStatusHandler(w http.ResponseWriter, r *http.Request) {
 	} else if stored, ok := s.d.Store.GetJob(jobID); ok {
 		j = stored
 	} else {
-		j = &api.JobStatus{
+		// 404 so clients (fleet lookups in particular) can tell "not
+		// here" from a failed job, whose record also carries ErrorMsg.
+		// The body keeps the historic not-found record for readers that
+		// print it.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(&api.JobStatus{
 			DeployManager: deployManager,
 			JobID:         jobID,
 			ErrorMsg:      "Did not find job with ID: " + jobID,
-		}
+		})
+		return
 	}
-	if j.DeployManager != deployManager { // job runs on another backend
+	if j.DeployManager != "" && j.DeployManager != deployManager { // job runs on another backend
 		slog.Info("Forwarding status request to backend", "job_id", jobID, "backend", j.DeployManager)
 		dispatch.Forward(nil, j.DeployManager, w, r)
 	} else {
@@ -241,7 +248,7 @@ func (s *Server) cancelJobHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if job.DeployManager != deployManager {
+	if job.DeployManager != "" && job.DeployManager != deployManager {
 		slog.Info("Forwarding cancel request to backend", "job_id", jobID, "backend", job.DeployManager)
 		dispatch.Forward(nil, job.DeployManager, w, r)
 		return

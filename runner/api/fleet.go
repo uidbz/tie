@@ -25,6 +25,10 @@ type CapabilityReply struct {
 	// DeployedImageCount lets admins spot a runner that missed an image
 	// replication: the count should match across the fleet.
 	DeployedImageCount int
+	// ScheduledJobCount is the number of recurring job schedules this
+	// runner evaluates (a shell-level feature; runners without one
+	// report 0). Fleet visibility for scheduled work.
+	ScheduledJobCount int
 }
 
 // FleetReply is the response of GET /api/fleet: every runner URL that makes
@@ -64,8 +68,10 @@ type RegisterReply struct {
 }
 
 // FleetHost is one entry of the seed's fleet registry, as listed by
-// GET /api/fleet/hosts (AdminToken gated). AdminToken is omitted unless the
-// listing is meant to bootstrap a joiner's config.
+// GET /api/fleet/hosts (AdminToken gated). AdminToken is the host's own admin
+// credential: it crosses this wire exactly once, in the POST /api/fleet/approve
+// reply at the moment it is minted, and in the config echo of the host that
+// owns it. Listings and removals answer with it cleared.
 type FleetHost struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`

@@ -2,7 +2,9 @@ package store
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/uidbz/tie/runner/api"
@@ -15,7 +17,7 @@ import (
 // error message) cannot keep a stale value from the previous write.
 var jobFields = []string{
 	relUser, relHandler, relJobType, relInputHash, relOutputHash, relAppHash,
-	relStatus, relErrorMsg, relLog, relPercent, relIsProd, relIsDebug,
+	relStatus, relErrorMsg, relLog, relLogBytes, relPercent, relIsProd, relIsDebug,
 	relDeployManager, relFilehost, relCreated, relStarted, relFinished,
 	relReqCPU, relReqRAMMB, relMemPeakMB, relExitReason,
 	relExtRef, relExtQueue, relExtRegion, relPipelineID, relStepName,
@@ -51,6 +53,11 @@ type tieDB struct {
 	jobs      *tiedb.Collection
 	pipelines *tiedb.Collection
 	steps     *tiedb.Collection
+	// logDir holds one spill file per job with the full container log. It
+	// sits beside the record files rather than inside them: the engine
+	// indexes every byte of a stored value, so a large log in the record is
+	// paid for by every read of the job (see runner/joblog).
+	logDir string
 }
 
 // NewStore opens (creating when needed) the store directory. The three
@@ -63,6 +70,10 @@ func NewStore(dir string) (Store, error) {
 	tree := tiedb.NewDB(true)
 	tree.SetLocking(true) // an operator's direct `tie -f` cannot write under us
 	t := &tieDB{tree: tree}
+	// One spill file per job, beside the record files. The directory is
+	// created lazily by the writer, so a runner that never sees a large log
+	// never creates it.
+	t.logDir = filepath.Join(dir, logDirName)
 	var err error
 	if t.jobs, err = tree.TryGetCollection(tiedb.CollectionKey{Database: dir, Collection: "jobs"}); err != nil {
 		tree.Close()
@@ -82,6 +93,28 @@ func NewStore(dir string) (Store, error) {
 func (t *tieDB) Close() error {
 	t.tree.Close()
 	return nil
+}
+
+// JobLogPath is where this store keeps the full log of one job. The directory
+// is not created here: the writer (runner/joblog) creates it on the first line
+// that needs spilling, so a runner that never sees a large log never has it.
+func (t *tieDB) JobLogPath(jobID string) string {
+	if jobID == "" {
+		return ""
+	}
+	return filepath.Join(t.logDir, logFileName(jobID))
+}
+
+// JobLogFile returns a job's spilled log when there is one.
+func (t *tieDB) JobLogFile(jobID string) (string, bool) {
+	p := t.JobLogPath(jobID)
+	if p == "" {
+		return "", false
+	}
+	if fi, err := os.Stat(p); err != nil || fi.IsDir() {
+		return "", false
+	}
+	return p, true
 }
 
 // opsFrom builds a full-replace Apply batch for one subject: every field in
@@ -349,14 +382,22 @@ func (t *tieDB) ReapRetention(keepDays int) (int, int, error) {
 	}
 	cutoff := time.Now().Unix() - int64(keepDays)*86400
 	jobs := 0
-	for _, key := range createdKeysBefore(t.jobs, cutoff) {
+	for _, key := range reapableKeys(t.jobs, createdKeysBefore(t.jobs, cutoff)) {
 		if err := deleteSubject(t.jobs, key); err != nil {
 			return jobs, 0, err
+		}
+		// The spill file is part of the job's history: dropping the record
+		// and keeping the file would be retention that still pays for the
+		// data it removed.
+		if p := t.JobLogPath(key); p != "" {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				slog.Warn("Could not remove reaped job log file", "path", p, "error", err)
+			}
 		}
 		jobs++
 	}
 	pipes := 0
-	for _, key := range createdKeysBefore(t.pipelines, cutoff) {
+	for _, key := range reapableKeys(t.pipelines, createdKeysBefore(t.pipelines, cutoff)) {
 		rows := t.pipelines.ExpandKeys([]string{key}, relStep)
 		if len(rows) > 0 {
 			var names []string
@@ -387,6 +428,24 @@ func createdKeysBefore(col *tiedb.Collection, beforeUnix int64) []string {
 		}
 	}
 	return keys
+}
+
+// reapableKeys keeps only the candidates that are history rather than live
+// work (see liveStatus). Reading one relation across the candidate set is the
+// cheap way to tell: the relation filter keeps the big fields out of the read.
+func reapableKeys(col *tiedb.Collection, keys []string) []string {
+	if len(keys) == 0 {
+		return nil
+	}
+	status := fetchFields(col, keys, []string{relStatus})
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if liveStatus(status[k][relStatus]) {
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
 }
 
 // deleteSubject removes every triple under a subject in one batch.

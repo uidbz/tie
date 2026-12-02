@@ -38,6 +38,7 @@ type Route struct {
 var Routes = []Route{
 	{Method: "", Pattern: "/api/run", Access: AccessPublic, Summary: "submit a job (JobRequest to JobStatus); forwards between runners when routing", Doc: "run"},
 	{Method: "", Pattern: "/api/status/{jobid}", Access: AccessPublic, Summary: "job status, forwarded to the owning backend", Doc: "status"},
+	{Method: "GET", Pattern: "/api/logs/{jobid}", Access: AccessDeployKey, Summary: "one job's complete container log (the record keeps a bounded view); Range supported", Doc: "logs"},
 	{Method: "GET", Pattern: "/api/jobs", Access: AccessPublic, Summary: "job list; query: since, user, status; no log field", Doc: "jobs"},
 	{Method: "DELETE", Pattern: "/api/jobs/{jobid}", Access: AccessDeployKey, Summary: "cancel a job (key of its handler image)", Doc: "jobs"},
 	{Method: "POST", Pattern: "/api/pipelines", Access: AccessPublic, Summary: "submit a whole step graph (PipelineRequest to Pipeline)", Doc: "pipelines"},
@@ -56,7 +57,7 @@ var Routes = []Route{
 	{Method: "POST", Pattern: "/api/fleet/approve", Access: AccessAdmin, Summary: "approve a pending host", Doc: "fleet-registry"},
 	{Method: "POST", Pattern: "/api/fleet/remove", Access: AccessAdmin, Summary: "tombstone a host", Doc: "fleet-registry"},
 	{Method: "POST", Pattern: "/api/cert", Access: AccessAdmin, Summary: "remote TLS cert install + hot swap, no restart", Doc: "cert"},
-	{Method: "GET", Pattern: "/api/stats", Access: AccessPublic, Summary: "aggregate job history (JobStats); query: since, local", Doc: "stats"},
+	{Method: "GET", Pattern: "/api/stats", Access: AccessPublic, Summary: "aggregate job history (StatsReply: JobStats + MissingBackends); query: since, local", Doc: "stats"},
 	{Method: "", Pattern: "/api/capabilities", Access: AccessPublic, Summary: "capabilities, resource pool, build info, cert expiry", Doc: "capabilities"},
 	{Method: "POST", Pattern: "/api/reload", Access: AccessAdmin, Summary: "hot config reload (absent AdminToken disables the endpoint)", Doc: "reload"},
 	{Method: "GET", Pattern: "/api/images", Access: AccessPublic, Summary: "deployed images (never DeployKeys)", Doc: "images"},

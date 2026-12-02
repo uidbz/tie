@@ -72,6 +72,16 @@ type Collection struct {
 	levels     []entryLevel
 	levelCount int
 
+	// assocLevelBound is how many trie levels a forward-association walk has to
+	// visit: one past the deepest level any forward association was ever stored
+	// at. It is what makes subjectsWithRelation/ForEachTriple cost O(depth of
+	// the subject keys) instead of O(levelCount) — levelCount follows the
+	// LONGEST value in the collection, so a single long value used to price
+	// every association scan (#180). Monotone: a level whose associations are
+	// all deleted stays inside the bound, which only ever over-visits, never
+	// misses. Updated by noteAssocLevel on every forward-association write.
+	assocLevelBound atomic.Int64
+
 	// blobPolicy, when non-nil, diverts matching values (e.g. content-address
 	// hashes) out of the chunk trie and into the whole-value hash store below.
 	// Copied from TieTree at initialize time; nil keeps the original trie-only

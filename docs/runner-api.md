@@ -65,13 +65,40 @@ responding runner with `DeployManager` naming the executing host.
 ### status — GET /api/status/{jobid}
 
 → `JobStatus`. Forwarded to the owning backend when the responding runner
-does not hold the job. A not-found is a plain-text 404.
+does not hold the job; a record with an empty `DeployManager` (locally or
+internally submitted) is answered locally and never forwarded. An unknown
+job is a 404 whose JSON body is a
+`JobStatus` with only `JobID`, `DeployManager` and `ErrorMsg` set (older
+runners answered that record with 200; clients treat both as not
+found). A failed job is a normal 200 record with `Status: failed` and
+`ErrorMsg`.
 
 ### jobs — GET /api/jobs, DELETE /api/jobs/{jobid}
 
 `GET` → array of `JobStatus` (`jobs-list.json`), newest first, with `Log`
-elided (fetch the log via `/api/status/{jobid}`). `DELETE` cancels; auth =
-DeployKey of the job's handler image.
+elided (fetch the log via `/api/status/{jobid}`, or the complete one from
+`/api/logs/{jobid}`); `LogBytes` is still filled in, so a row says how much
+log it is not showing. `DELETE` cancels; auth = DeployKey of the job's
+handler image.
+
+### logs — GET /api/logs/{jobid}
+
+→ the job's complete container log as `text/plain`. The job record keeps only
+a bounded window of a container's output (`Log`, head + elision marker +
+tail) plus `LogBytes`, the size of the whole log; the bytes themselves are a
+file beside the store and this endpoint serves them (see
+[docs/job-logs.md](job-logs.md)).
+
+`Range` is honored — `Range: bytes=<offset>-` → 206 with `Content-Range`; an
+offset past the end is 416, which is a follower's cue to restart from 0. That
+is the whole economy of following a running job: poll `LogBytes`, then ask for
+the bytes not yet seen. Forwarded to the owning backend, as status is.
+
+Access: DeployKey of the job's handler image (as `DELETE /api/jobs/{jobid}`),
+because the file holds more than the bounded copy status returns
+unauthenticated. 404 when there is no log file for the job — its log stayed
+small enough for the record, it predates this layout, or it has been reaped;
+the record still carries whatever there is.
 
 ### pipelines — POST/GET /api/pipelines, GET/DELETE /api/pipelines/{id}, POST /api/pipelines/{id}/resume
 
@@ -124,8 +151,11 @@ protocol). `RegisterReply` (`register-reply.json`) returns `status`
 (`config.json`) so the joiner can write its own configuration. Host
 listing/approval/removal need the AdminToken; non-seed runners proxy these
 to the seed. `FleetHost` entries (`fleet-hosts.json`): pending/active/
-removed. `admin_token` is included in a listing only when it is meant to
-bootstrap a joiner.
+removed. `admin_token` — that host's own admin credential, the one that gates
+its reload/cert/replicate/registry surface — crosses this wire exactly once: in
+the approve reply, at the moment it is minted, plus the config echo of the host
+that owns it. Listings and removals answer with it cleared; a listing that
+carried it would collect a fleet's credentials in one request.
 
 ### cert — POST /api/cert
 
@@ -137,14 +167,29 @@ fleet-wide expiry monitor.
 ### stats — GET /api/stats
 
 Query `since` (see conventions) and `local=true` to skip the fleet merge.
-→ `JobStats` (`stats.json`). Servers merge peer stats; `ActiveUsers` maps
-month → user list for cross-runner dedup and is omitted when empty.
+A local answer is `JobStats` (`stats.json`). A fleet answer is `StatsReply`
+(`stats-reply.json`): the same aggregate, embedded, plus `MissingBackends` —
+each peer that did not contribute and why (`not reachable`, `no answer before
+the deadline`, `status 503`, `unreadable reply`). Servers merge peer stats;
+`ActiveUsers` maps month → user list for cross-runner dedup and is omitted when
+empty.
+
+The fan-out asks every peer at the same time, each with its own deadline
+(`dispatch.StatsTimeout`, 8 s; a binary may override it through
+`Deps.StatsTimeout`), so one host that accepts connections and never answers
+costs one deadline instead of the request. That is the whole reason the field
+exists: a merge that silently leaves a runner out is indistinguishable from a
+fleet that size, and the failure it replaced was a 60 s wait for a dead peer
+with no mention of which peer it had waited for. Servers that fan out in turn
+(dead peer behind a live one) pay the deadline per level, which is why the
+reply names the level it gave up on.
 
 ### capabilities — GET-or-POST /api/capabilities
 
 → `CapabilityReply` (`capabilities.json`): job types, live resource pool
 (free/total CPU/RAM/GPU, queue length, active count), build info,
-`CertNotAfter`, `DeployedImageCount`. This is the routing input for
+`CertNotAfter`, `DeployedImageCount`, `ScheduledJobCount` (runners that
+evaluate recurring schedules; 0 elsewhere). This is the routing input for
 capacity-aware dispatch and the health-diff for admins.
 
 ### reload — POST /api/reload

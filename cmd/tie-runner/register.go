@@ -104,6 +104,10 @@ func buildHostConfig(h *api.FleetHost) any {
 		DebugLogging:       config.DebugLogging,
 		JobDBPath:          config.JobDBPath,
 		DefaultJobMemoryMB: config.DefaultJobMemoryMB,
+		MaxInlineLogKB:     config.MaxInlineLogKB,
+		// A joined host inherits the fleet's history window too: a host that
+		// silently kept everything would be the one that grows without bound.
+		RetentionDays: config.RetentionDays,
 		TotalCPU:           0, // auto-detect on the new host
 		TotalRAMMB:         0,
 		TotalGPU:           0,

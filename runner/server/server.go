@@ -57,6 +57,12 @@ type Deps struct {
 	FleetSeed      func() string // seed URL to forward registry ops to
 	Backends       func() []string
 	Capabilities   func() []string
+	// StatsTimeout bounds how long one backend may take to answer the fleet
+	// stats fan-out; nil uses dispatch.StatsTimeout. Read per request.
+	StatsTimeout func() time.Duration
+	// ScheduleCount optionally reports how many recurring job schedules
+	// the binary evaluates (reported in /api/capabilities).
+	ScheduleCount func() int
 	// ExtDir is the host-side scratch base deploys create per image.
 	ExtDir func() string
 	// TLSCertPath feeds the cert-expiry capability; TLSKeyPath gates the
@@ -125,6 +131,9 @@ func (s *Server) routes() {
 	// shadowed by the /service/* data-plane reverse proxy.
 	s.mux.HandleFunc("/api/run", s.runHandler)
 	s.mux.HandleFunc("/api/status/{jobid}", s.jobStatusHandler)
+	// The complete container log lives in a file beside the store, not in
+	// the job record; this serves it, Range-aware, for followers.
+	s.mux.HandleFunc("GET /api/logs/{jobid}", s.jobLogHandler)
 	s.mux.HandleFunc("GET /api/jobs", s.jobsHandler)
 	s.mux.HandleFunc("DELETE /api/jobs/{jobid}", s.cancelJobHandler)
 	// Pipelines: the runner sequences a whole step graph so the client

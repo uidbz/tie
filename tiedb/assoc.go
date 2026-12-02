@@ -262,6 +262,9 @@ func (ic *Collection) insertAssociation(level int, a *Triple, pos int64) {
 	// always exist when blobPolicy is set; only real levels need growing.
 	if level != HASH_LEVEL {
 		ic.secureLevelInIndex(level)
+		// This level now holds a forward association: widen the walk bound the
+		// association scans use (#180).
+		ic.noteAssocLevel(level)
 	}
 	if a.Value2Level != HASH_LEVEL {
 		ic.secureLevelInIndex(a.Value2Level)
@@ -468,9 +471,10 @@ func (ic *Collection) setValuesLocked(key string, value1 string, values []string
 }
 
 // ForEachTriple calls do for every forward triple in the collection. It walks
-// each level's associations tree (keyed by entry ID) and runs each key's
-// association subtree through the same Sort path used by Get, so the emitted
-// triples match query results exactly. Intended for full-collection export.
+// every level that can hold a forward association (keyed by entry ID) and runs
+// each key's association subtree through the same Sort path used by Get, so the
+// emitted triples match query results exactly. Intended for full-collection
+// export.
 func (ic *Collection) ForEachTriple(do func(StringTriple)) {
 	// Use the set ForEach already hands us — re-fetching it via
 	// getAssociations was a recursive RLock on the same shard and deadlocked
@@ -484,10 +488,10 @@ func (ic *Collection) ForEachTriple(do func(StringTriple)) {
 		})
 	}
 
-	ic.secureLevel.RLock()
-	levelCount := ic.levelCount
-	ic.secureLevel.RUnlock()
-	for level := 0; level < levelCount; level++ {
+	// Bound the walk to levels that have ever held a forward association:
+	// levelCount follows the longest value, and a single long value would make
+	// this pass visit millions of empty levels (#180).
+	for level, limit := 0, ic.assocWalkLimit(); level < limit; level++ {
 		lvl, ok := ic.levelAt(level)
 		if !ok {
 			continue

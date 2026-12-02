@@ -1,6 +1,8 @@
 package store
 
 import (
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -16,6 +18,10 @@ type Fake struct {
 	jobs      map[string]map[string]string
 	pipelines map[string]map[string]string
 	steps     map[string]map[string]string
+	// logDir is the spill directory, created on first use, so tests of the
+	// log paths (scheduler, the log endpoint) see the same file layout as
+	// the tiedb store. Close removes it.
+	logDir string
 }
 
 // NewFake returns an empty in-memory store.
@@ -27,7 +33,55 @@ func NewFake() *Fake {
 	}
 }
 
-func (f *Fake) Close() error { return nil }
+// Close releases the spill directory. The record maps need nothing.
+func (f *Fake) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.logDir == "" {
+		return nil
+	}
+	err := os.RemoveAll(filepath.Dir(f.logDir)) // the temp base, not just the logs dir
+	f.logDir = ""
+	return err
+}
+
+// JobLogPath is the spill file for a job, in a per-Fake directory created on
+// first use: the same layout the tiedb store uses, so scheduler and endpoint
+// tests exercise real files.
+func (f *Fake) JobLogPath(jobID string) string {
+	if jobID == "" {
+		return ""
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.logPathLocked(jobID)
+}
+
+func (f *Fake) logPathLocked(jobID string) string {
+	if f.logDir == "" {
+		base, err := os.MkdirTemp("", "tie-fake-store-")
+		if err != nil {
+			return ""
+		}
+		// Same layout as the tiedb store: logs beside the record files.
+		f.logDir = filepath.Join(base, logDirName)
+	}
+	return filepath.Join(f.logDir, logFileName(jobID))
+}
+
+// JobLogFile returns a job's spilled log when there is one.
+func (f *Fake) JobLogFile(jobID string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.logDir == "" {
+		return "", false
+	}
+	p := filepath.Join(f.logDir, logFileName(jobID))
+	if fi, err := os.Stat(p); err != nil || fi.IsDir() {
+		return "", false
+	}
+	return p, true
+}
 
 func copyAttrs(a map[string]string) map[string]string {
 	c := make(map[string]string, len(a))
@@ -220,13 +274,16 @@ func (f *Fake) ReapRetention(keepDays int) (int, int, error) {
 	cutoff := time.Now().Unix() - int64(keepDays)*86400
 	jobs, pipes := 0, 0
 	for id, a := range f.jobs {
-		if parseInt(a[relCreated]) < cutoff {
+		if parseInt(a[relCreated]) < cutoff && !liveStatus(a[relStatus]) {
 			delete(f.jobs, id)
+			if f.logDir != "" {
+				_ = os.Remove(filepath.Join(f.logDir, logFileName(id)))
+			}
 			jobs++
 		}
 	}
 	for id, a := range f.pipelines {
-		if parseInt(a[relCreated]) < cutoff {
+		if parseInt(a[relCreated]) < cutoff && !liveStatus(a[relStatus]) {
 			for _, name := range stepNames(a) {
 				delete(f.steps, stepKey(id, name))
 			}

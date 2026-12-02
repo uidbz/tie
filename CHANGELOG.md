@@ -4,6 +4,243 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/), and the project aims
 to follow semantic versioning.
 
+## [Unreleased]
+
+## [0.11.3] - 2026-11-30
+
+### Added
+
+- **Runner config key `RetentionDays`: the runner now enforces its own history
+  window.** `Store.ReapRetention` existed but had no caller, so a runner's job
+  and pipeline history only ever grew. The scheduler sweeps the store once a day
+  from its cleanup loop (`scheduler.ReapHistory`), and a reaped job's spilled log
+  file is removed with its record. Records still queued or running are not
+  history and survive any window however old they are — deleting the record of
+  live work strands it: an external job whose record is gone is not resumed for
+  polling after a restart, and a running pipeline loses the step graph its
+  sequencer is advancing. The window is hot-reloaded and applies to the next
+  sweep; the first sweep lands on the first cleanup tick after startup, so a
+  runner restarted more often than daily still enforces its policy. Unset (or 0)
+  keeps everything, as before: pruning an operator's history is their decision,
+  not the scheduler's.
+- **`GET /api/stats` now names the fleet peers it could not hear (#180).** A
+  fleet answer is `StatsReply`: the merged aggregate exactly as before, embedded,
+  plus `MissingBackends` — each backend whose numbers are absent and why (`not
+  reachable`, `no answer before the deadline`, `status 503`, `unreadable
+  reply`). `local=true` still answers with the plain aggregate. A fleet number
+  that quietly leaves a runner out used to be indistinguishable from a fleet of
+  that size.
+
+### Changed
+
+- **The stats fan-out asks every backend at once, each with its own deadline
+  (#180).** It was serial, with a 60 s ad-hoc client, no context, and the errors
+  dropped: measured against a real fleet, one host that accepted TCP and never
+  answered put 60 s in front of the operator who was trying to find out which
+  host that was, and their answer was silently missing that host either way. Now
+  `dispatch.FleetStats` runs the asks concurrently under
+  `dispatch.StatsTimeout` (8 s per backend, overridable through
+  `Deps.StatsTimeout`), so a dead peer costs one deadline and the rest of the
+  fleet still counts. Answers are collected per backend rather than as they
+  arrive, because the merge pools averages pairwise and two identical requests
+  must not give two different averages.
+
+### Fixed
+
+- **A fleet listing or a host removal answered with hosts' admin tokens (#187).**
+  `GET /api/fleet/hosts` marshalled the live registry entries and
+  `POST /api/fleet/remove` replied with the tombstoned one, `admin_token`
+  included: one admin-authenticated request collected the admin credential of
+  every runner in the fleet, and a routine `tie-fleet hosts remove <id>` — which
+  prints the seed's reply — put a retired host's credential on the operator's
+  terminal. The token now leaves the seed at exactly one moment, when it is
+  minted (the approve reply), plus the config echo of the host that owns it.
+  `Registry.List` answers with copies cleared of it, so no future caller can
+  marshal a listing that carries it; the registry itself and its 0600 file keep
+  it, because that is what the host authenticates with. The comment on
+  `api.FleetHost` and the API docs already said a listing does not carry it, so
+  this is drift corrected rather than a change of policy.
+- **The runner's job-log window was read without the config lock.** The
+  scheduler's `MaxInlineLog` accessor closed over the config struct directly, so
+  a reload swapping `MaxInlineLogKB` raced a job starting. It now reads through
+  the same locked accessor as every other hot-swapped value (a `cfgInt` wrapper
+  added for it and `RetentionDays`).
+
+## [0.11.2] - 2026-11-30
+
+### Added
+
+- **A job's complete container log is a file beside the store, served by
+  `GET /api/logs/{jobid}` (#180).** The job record now keeps a bounded window of
+  the log — head, an elision marker, tail — plus `log_bytes`, the size of the
+  whole log. The bytes over the window go to `<JobDBPath>/logs/<job id>.log` as
+  the job runs, so a runner's cost no longer follows how much a container
+  printed. Measured before the split: one 230 MB value cost ~127x its size in
+  heap (30 GB), 41 s of startup, and 2.6 s per collection scan. The endpoint
+  authorizes like cancel (DeployKey of the job's handler image) and honors
+  `Range`, so a follower pays for the new bytes only. `tie-run logs -f` reads it
+  by offset and falls back to the window when it cannot.
+- **`tie-runner --rebuild-store <from> <to> [-keep-days N]`** writes the records
+  still wanted into a fresh store directory and reports bytes before and after —
+  the supported way to reclaim space a delete cannot reclaim (see #182). It also
+  retires a job log that predates the cap: the bytes over the cap move to the new
+  store's log file, so the new index never holds them.
+- **`runner/joblog`**: the log sink behind all of this — bounded inline view,
+  spill file, the same head/marker/tail rule for the job's error field (32 KiB),
+  and benches pinning that a line costs the window rather than the log.
+
+### Changed
+
+- **Runner config key `MaxInlineLogKB` (default 64).** Sizes the window the job
+  record keeps. Hot-reloaded; applies to jobs starting after the reload. Small by
+  default because the store costs ~127x a stored value: 64 KiB is ~8 MB of index
+  per job, 256 KiB would be ~32 MB.
+- **`JobStatus` gains `LogBytes`** (wire field, persisted as `log-bytes`). Absent
+  on records written by an older runner, where it reads as 0.
+- **`tie-run logs` of a truncated job** prints the window and names the size it
+  is not showing rather than passing the window off as the whole log; with the
+  job image's DeployKey available it prints the complete log instead.
+- **Minimum Go is 1.27.4.** The stdlib advisory GO-2026-6859 (a panic in
+  `http.MaxBytesReader`) is fixed only in 1.27.4, and `govulncheck` — part of
+  `make check` — flagged every module below it, so CI could not go green. The
+  `go` directive names the minimum, not a recommendation: building with an
+  older installed toolchain now needs `GOTOOLCHAIN=auto` (the default) to fetch
+  it, as CI's `go-version-file: go.mod` does.
+
+### Fixed
+
+- **Tag queries that ask "which subjects hold this relation" no longer pay for
+  the longest value in the collection (#180).** `HasRelation` (and a full
+  export) walked every value-trie level, and the level count follows the longest
+  value: one 230 MB value grew 9.6 M levels, so enumerating 1,395 triples took
+  2.6 s — repeatable, and it dominated the list and statistics endpoints. The
+  walk now stops at one level past the deepest level a forward association was
+  ever stored at (rebuilt on load, monotone across deletes): the same scan
+  measures 30 µs on that store. Long values still cost their size to store; that
+  is tracked separately.
+
+## [0.11.1] - 2026-11-30
+
+### Fixed
+
+- **fleetcmd rollout: the binary and the runner config roll back as one
+  pair.** A failed health check restored the `.prev` binary but left the
+  config the new binary required (a store directory replacing a legacy
+  database file) — the restored old binary could not open it and
+  crash-looped. The swap now snapshots the config as `.rollout-bak`
+  alongside `.prev`; rollback restores both before restarting the service.
+
+### Changed
+
+- **fleetcmd rollout: `-health-wait` flag (default 5 min).** A runner that
+  imports a large job store loads it before the API listener opens (41 s
+  measured for a 620 MB store), so the fixed ~30 s window declared healthy
+  cutovers failed.
+
+## [0.11.0] - 2026-11-27
+
+Runner-engine parity ports (#178), each with a regression test.
+
+### Added
+
+- **service: start-on-access and inactivity timeouts are real.** The
+  reverse proxy stamps a last-access clock per service (every request,
+  every WebSocket tunnel open/close); a background sweep stops services
+  past `ServiceInactivityTimeout` through the normal stop path, and
+  `ServiceStartOnAccess` wakes a parked service through the normal start
+  path — single-flight, with a bounded wait until the backend accepts
+  connections. `proxy.Config` gains `Activity`, `WakeOnAccess`,
+  `TunnelOpen`/`TunnelClosed` hooks for the runner binary to wire.
+- **service: per-service memory caps.** `ServiceMemoryMB` on an image
+  entry becomes docker `--memory` with an equal `--memory-swap`; it is
+  preserved across re-deploys and never replicated.
+- **api: `ScheduledJobCount` in `CapabilityReply`**, filled via an
+  optional `Deps.ScheduleCount` (0 without schedules).
+
+### Fixed
+
+- **service: the port pool never hands out a port still bound on the
+  host.** A bind probe is now the source of truth: stale queue entries
+  are dropped, unbindable ports are never re-queued.
+- **service: stale/zombie containers are swept before start**, and a
+  failing `docker stop` (a zombie PID can never be stopped) falls
+  through to forced removal — name and port always freed.
+- **service: running service containers are adopted across restarts.**
+  `Restore` re-registers a surviving container and its published port
+  instead of recreating it; an operator port pin always wins; stale
+  corpses are removed before autostart.
+- **server: replicated image entries never adopt peer service-start
+  flags** (`ServiceAutostart`, `ServiceStartOnAccess`,
+  `ServiceInactivityTimeout`, `ServiceMemoryMB`): placement stays a
+  deploy-host decision.
+- **server: the deploy test job is skipped when no test input was
+  uploaded** (build and report, never run on a meaningless empty
+  input).
+- **server: a job with an empty `DeployManager` is answered and
+  cancelled locally** — the old comparison bounced internal submissions
+  to an empty backend URL.
+- **proxy: CSS/JS literal rewriting is scoped to the service's own
+  context root.** The blanket quoted-root rule corrupted minified
+  bundles at syntax level (regex literals such as `/'/g`); now only
+  literals naming the context root are rewritten.
+
+## [0.10.0] - 2026-11-27
+
+### Changed
+
+- **runclient: a job's own `ErrorMsg` is no longer a call error** (#162).
+  `GetStatus` returns a failed job's record with a nil error; only "no such
+  job" is an error (wrapping `ErrNotFound`, for both the new 404 and the
+  legacy 200 not-found reply). New `JobError` judges a finished record.
+  `ShowProgressCtx` ends on `Done` whatever the outcome (a failed job used to
+  be retried ~151 s and reported as "still on" the runner) and keeps watching
+  through error markers on a running job.
+- `StartRun`/`StartRunCtx` return the job record with an error wrapping
+  `ErrJobFailed` for a failed or cancelled job, and an error wrapping
+  `ctx.Err()` when the watch is cancelled before the job finishes (it used to
+  look like success, with an empty `OutputHash`).
+- Watches (`ShowProgressCtx`, `WaitPipelineCtx`, `tie-run logs -f`) stop at
+  once on `ErrNotFound`/`ErrUnauthorized` instead of backing off.
+- `WaitPipelineCtx` returns an error for a cancelled pipeline and the last
+  state seen (not a zero `Pipeline`) when the wait is cancelled.
+- The runner answers `GET /api/status/{id}` for an unknown job with 404 (was
+  200 with an `ErrorMsg`), as docs/runner-api.md already specified.
+
+### Fixed
+
+- Cover resolver (#168, #169): album-import cover sidecars no longer pull in
+  a sibling album's artwork and break ties deterministically; `IndexCollection`
+  records only high/medium-confidence covers within two levels and never over
+  a legacy thumbnail; a filehost failure while probing embedded pictures is an
+  error, not "no cover"; `tie media covers` clears the stale thumbnail when the
+  cover changes; the covers docs match the real flags.
+- Scheduler: in-flight external jobs were rarely polled (and never timed out)
+  once a local or finished job was in the live map (#172).
+- tie-runner: a cert push to a runner serving plain HTTP crashed it (second
+  listener on the same port); it now switches to TLS in place (#173).
+- fleetcmd: `init` overwrote an unparsable config; `os.Exit` in library code;
+  `rollout` stamped `--rev` as the version (breaking version-gated reload) and
+  deployed stale builds after a failed fast-forward; flags after positionals
+  were ignored (#164, #165).
+- io/compose: tree entry names readers drop are refused; an `Optional` source
+  is skipped only when absent, not on a filehost outage (#167).
+
+### Added
+
+- tie-filehost replication primitives: `GET /-/keys/{store}` (cursor-paginated
+  keylist in shard order) and `POST /-/has` (batch membership), with
+  `fhclient.Client.Keys`/`Has` (#159).
+- tie-exec takes settings from a filehost hash (`-settings-hash`,
+  `$TIE_SETTINGS_HASH`) or inline JSON (`$TIE_SETTINGS`) when no `-settings`
+  file is given, so remote batch backends can deliver them; the app still
+  gets `-settings <file>`. `executor.HandleState.OutputHash` lets an
+  external backend report a job's result (#174).
+- fleetcmd `cert push` requires `--only` or `--all` and refuses a cert/key
+  that do not pair or whose names do not cover every target (#166).
+- `runclient.FindJob` (fleet lookup of a job's owning runner),
+  `CallRunnerCtx`, `GetStatusCtx`, `GetPipelineCtx`, `PipelineError` (#162,
+  #163). In-flight polls are aborted when the watch context is cancelled.
+
 ## [0.9.0] - 2026-11-08
 
 ### Added

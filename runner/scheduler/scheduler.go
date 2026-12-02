@@ -27,6 +27,7 @@ import (
 
 	"github.com/uidbz/tie/runner/api"
 	"github.com/uidbz/tie/runner/executor"
+	"github.com/uidbz/tie/runner/joblog"
 	"github.com/uidbz/tie/runner/store"
 )
 
@@ -48,6 +49,12 @@ type Job struct {
 	exitCode   int
 	oomKilled  bool
 	deletionAt time.Time // in-memory retention: after this the live record goes away
+
+	// log is this job's log sink while it runs locally: the source of truth
+	// for the log, holding the full spill file and the bounded inline copy.
+	// The Log field of the embedded record is only a mirror of it, refreshed
+	// on every snapshot, so no snapshot can carry more than the inline cap.
+	log *joblog.Sink
 }
 
 // Config wires the scheduler to its collaborators.
@@ -82,6 +89,19 @@ type Config struct {
 	// PollInterval is how often the external poller reconciles; 0 uses
 	// 10s.
 	PollInterval time.Duration
+	// MaxInlineLog bounds how many bytes of a job's log are kept in the live
+	// record, and so on the status wire and in the store. It is a function
+	// because the runner's config is hot-reloaded: the value applies to jobs
+	// starting after the reload. nil or 0 uses joblog.DefaultMaxInline. The
+	// complete log always goes to the store's spill file.
+	MaxInlineLog func() int
+	// RetentionDays is how much job and pipeline history the durable store
+	// keeps, in days: an operator's policy, enforced by StartCleanUp once a
+	// day (see ReapHistory). Like MaxInlineLog it is a function so a hot
+	// reload applies to the sweep after it. nil or 0 keeps history forever,
+	// which is the default: deleting an operator's job history is not a
+	// decision the scheduler should make on its own.
+	RetentionDays func() int
 }
 
 // Manager is the scheduler proper: the live job map, the queue, the
@@ -105,6 +125,10 @@ type Manager struct {
 	usedGPU   int
 
 	wake chan struct{} // buffered(1); pokes the admission loop
+
+	// lastReap is when the durable store was last swept for history past the
+	// retention window (guarded by mu; see reapStoreIfDue).
+	lastReap time.Time
 
 	stopOnce sync.Once
 	stop     chan struct{}
@@ -216,6 +240,14 @@ func (m *Manager) runJob(job *Job, spec executor.Spec) {
 	if m.cfg.OnStart != nil {
 		m.cfg.OnStart(job.JobStatus)
 	}
+	// The log sink owns this job's log for the duration of the run: every
+	// line lands in the spill file, and the record keeps only a bounded
+	// view. Creating it here (not per line) means an interrupted run still
+	// has whatever the container managed to print.
+	logSink := m.newLogSink(job.JobID)
+	m.mu.Lock()
+	job.log = logSink
+	m.mu.Unlock()
 	// The launch context makes a cancel reachable before the container
 	// exists: docker stop cannot name a container that was never created,
 	// but cancelling this context unblocks the starting command.
@@ -232,6 +264,9 @@ func (m *Manager) runJob(job *Job, spec executor.Spec) {
 	m.mu.Lock()
 	delete(m.jobCancels, job.JobID)
 	m.mu.Unlock()
+	if err := logSink.Close(); err != nil {
+		slog.Warn("Job log close failed", "job_id", job.JobID, "path", logSink.Path(), "error", err)
+	}
 	if m.cfg.OnEnd != nil {
 		m.cfg.OnEnd(job.JobStatus)
 	}
@@ -258,9 +293,23 @@ func (m *Manager) runJob(job *Job, spec executor.Spec) {
 func (m *Manager) liveHooks(job *Job) executor.Hooks {
 	return executor.Hooks{
 		Log: func(line string) {
+			// The sink owns the log: every byte to the spill file, and the
+			// record only ever gets a bounded view of it (copyLocked). The
+			// sink pointer is read under the scheduler lock and written to
+			// outside it, so the two locks never nest: a status poll takes
+			// the sink lock while holding the scheduler lock.
+			//
+			// runJob creates the sink before it calls Run, so a hook here
+			// always has one; a nil sink would mean a caller used liveHooks
+			// without the run that owns the sink, and dropping the line is
+			// better than leaking a file nobody closes.
 			m.mu.Lock()
-			job.Log = executor.AddLine(job.Log, line)
+			sink := job.log
 			m.mu.Unlock()
+			if sink == nil {
+				return
+			}
+			sink.Append(line)
 		},
 		Err: func(line string) {
 			m.mu.Lock()
@@ -489,7 +538,47 @@ func (m *Manager) QueueList() []*api.JobStatus {
 // pointers; the race was always there, just rarely armed.)
 func (j *Job) copyLocked() *api.JobStatus {
 	c := *j.JobStatus
+	if j.log != nil {
+		// The sink is the log's owner while the job runs: the record's own
+		// field is a mirror, so a status poll can never ship (and a store
+		// can never be asked to index) more than the inline cap.
+		c.Log = j.log.Inline()
+		c.LogBytes = j.log.Bytes()
+	}
 	return &c
+}
+
+// FlushLog pushes a running job's buffered log bytes to its spill file. The
+// endpoint that serves the complete log calls it: a reader then sees every line
+// printed so far instead of whatever happened to be flushed, and the only
+// penalty is one write on the reader's request. Unknown or finished jobs have
+// nothing buffered, and are not an error.
+func (m *Manager) FlushLog(jobID string) {
+	v, ok := m.jobs.Load(jobID)
+	if !ok {
+		return
+	}
+	j := v.(*Job)
+	m.mu.Lock()
+	sink := j.log
+	m.mu.Unlock()
+	if sink == nil {
+		return
+	}
+	if err := sink.Flush(); err != nil {
+		slog.Warn("Job log flush failed", "job_id", jobID, "path", sink.Path(), "error", err)
+	}
+}
+
+// newLogSink starts a job's log sink: the full log to the store's spill file,
+// a bounded view in the record. A store that keeps no spill files (an
+// in-memory one) still gets the bounded inline copy.
+func (m *Manager) newLogSink(jobID string) *joblog.Sink {
+	max := 0
+	if m.cfg.MaxInlineLog != nil {
+		max = m.cfg.MaxInlineLog()
+	}
+	return joblog.New(max, m.cfg.Store.JobLogPath(jobID))
 }
 
 // LiveCopy snapshots the live record for a job id (status endpoints).

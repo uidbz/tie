@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/uidbz/tie/runner/api"
 	"github.com/uidbz/tie/runner/dispatch"
@@ -38,6 +39,9 @@ func (s *Server) capabilitiesHandler(w http.ResponseWriter, r *http.Request) {
 		BuildDate:          s.d.BuildDate,
 		CertNotAfter:       s.certNotAfter(),
 		DeployedImageCount: len(s.d.Images.List()),
+	}
+	if s.d.ScheduleCount != nil {
+		resp.ScheduledJobCount = s.d.ScheduleCount()
 	}
 	jsonResponse(w, resp)
 }
@@ -140,10 +144,12 @@ func (s *Server) fleetHostsHandler(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-// fleetApproveHandler approves a pending host by id and replies the
-// approved entry (including its fresh admin token, which the admin
-// hands to the host out-of-band, or the host picks up by
-// re-registering).
+// fleetApproveHandler approves a pending host by id and replies the approved
+// entry. This is the one reply that carries the host's fresh admin token, and
+// deliberately so: approval is the moment the credential exists, and the caller
+// is the admin who puts it into that host's config (a host that implements the
+// register handshake picks it up there instead, in the config echo it owns).
+// Every other registry reply answers with fleet.WithoutToken.
 func (s *Server) fleetApproveHandler(w http.ResponseWriter, r *http.Request) {
 	s.registryAdmin(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -166,7 +172,9 @@ func (s *Server) fleetApproveHandler(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
-// fleetRemoveHandler tombstones a host.
+// fleetRemoveHandler tombstones a host. The reply is the entry without its
+// admin token: the caller asked for a host to stop being part of the fleet, not
+// for the credential that gates that host's admin surface.
 func (s *Server) fleetRemoveHandler(w http.ResponseWriter, r *http.Request) {
 	s.registryAdmin(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -185,13 +193,18 @@ func (s *Server) fleetRemoveHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		jsonResponse(w, h)
+		jsonResponse(w, fleet.WithoutToken(h))
 	})(w, r)
 }
 
 // statsHandler returns aggregate statistics for this runner or the
 // whole fleet. Query params: since (unix/duration/"30d", default 30d
 // except stats default all-time), local=true to skip the fleet merge.
+//
+// A fleet answer says what it could not ask: the reply carries the merged
+// aggregate plus the backends that did not contribute (StatsReply.Failed).
+// Fleet numbers that leave a runner out silently are worse than slow ones,
+// because they look like the fleet.
 func (s *Server) statsHandler(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	since := int64(0)
@@ -217,15 +230,28 @@ func (s *Server) statsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var remotes []*api.JobStats
+	var failed []api.MissingBackend
 	if s.d.Backends != nil {
-		for _, backend := range s.d.Backends() {
-			if remote, err := dispatch.FetchStats(nil, backend, since); err == nil {
-				remotes = append(remotes, remote)
-			}
+		if backends := s.d.Backends(); len(backends) > 0 {
+			remotes, failed = dispatch.FleetStats(r.Context(), backends, since, s.statsTimeout())
 		}
 	}
 
-	jsonResponse(w, dispatch.MergeStats(localStats, remotes...))
+	reply := api.StatsReply{
+		JobStats:        *dispatch.MergeStats(localStats, remotes...),
+		MissingBackends: failed,
+	}
+	jsonResponse(w, reply)
+}
+
+// statsTimeout resolves the per-backend deadline for the fleet fan-out: the
+// accessor exists so a binary can tune it (and a test can shrink it); the
+// engine's default is the answer for a normal fleet.
+func (s *Server) statsTimeout() time.Duration {
+	if s.d.StatsTimeout != nil {
+		return s.d.StatsTimeout()
+	}
+	return dispatch.StatsTimeout
 }
 
 // certPushHandler validates and installs a new TLS keypair, hot-swaps

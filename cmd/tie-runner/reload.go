@@ -72,6 +72,8 @@ func reloadConfig() error {
 	config.BuildArgs = fresh.BuildArgs
 	config.DebugLogging = fresh.DebugLogging
 	config.DefaultJobMemoryMB = fresh.DefaultJobMemoryMB
+	config.MaxInlineLogKB = fresh.MaxInlineLogKB
+	config.RetentionDays = fresh.RetentionDays
 	config.AuthUser = fresh.AuthUser
 	config.AdminToken = fresh.AdminToken
 	config.FleetJoinToken = fresh.FleetJoinToken
@@ -104,6 +106,7 @@ func reloadConfig() error {
 		"capabilities", strings.Join(oldCaps, ",")+" -> "+strings.Join(config.Capabilities, ","),
 		"backends", strings.Join(oldBackends, ",")+" -> "+strings.Join(config.Backends, ","),
 		"total_cpu", config.TotalCPU, "total_ram_mb", config.TotalRAMMB, "total_gpu", config.TotalGPU,
+		"retention_days", config.RetentionDays,
 		"warnings", len(warnings))
 	return nil
 }
@@ -157,6 +160,16 @@ func validateConfig(fresh *ServerConfig) []string {
 		} else if _, err := os.Stat(fresh.FileServer.Dir); err != nil {
 			warnings = append(warnings, fmt.Sprintf("FileServer.Dir %q is not readable: file requests will 404 (%v)", fresh.FileServer.Dir, err))
 		}
+	}
+
+	// The one key here that deletes data. A negative window is read as
+	// "keep everything", which is the opposite of what whoever typed -1
+	// almost certainly meant, so it is worth a warning rather than a quiet
+	// store that never shrinks.
+	if fresh.RetentionDays < 0 {
+		warnings = append(warnings, fmt.Sprintf(
+			"RetentionDays %d is negative and is read as keep-everything: use 0 (or no key) to keep all history, or a positive number of days to prune it",
+			fresh.RetentionDays))
 	}
 	return warnings
 }

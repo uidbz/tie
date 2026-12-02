@@ -58,8 +58,18 @@ type Store interface {
 	ListRunningPipelines() ([]*api.Pipeline, error)
 
 	// ReapRetention deletes job and pipeline history older than keepDays
-	// (0 disables). It returns how many of each were removed.
+	// (0 disables). Records that are still queued or running are not history
+	// yet, so they survive any window (see liveStatus). It returns how many of
+	// each were removed.
 	ReapRetention(keepDays int) (jobs, pipelines int, err error)
+
+	// JobLogPath is where the full log of a job spills to, whether or not
+	// that file exists yet — "" when this store keeps no spill files (an
+	// in-memory store). The bounded inline copy lives in the job record;
+	// this is the complete one (see runner/joblog).
+	JobLogPath(jobID string) string
+	// JobLogFile returns a job's spilled log path and whether it exists.
+	JobLogFile(jobID string) (string, bool)
 }
 
 // Relation names are storage-internal vocabulary. Wire spelling lives in
@@ -75,6 +85,7 @@ const (
 	relStatus        = "status"
 	relErrorMsg      = "error-msg"
 	relLog           = "log"
+	relLogBytes      = "log-bytes"
 	relPercent       = "percent"
 	relIsProd        = "is-prod"
 	relIsDebug       = "is-debug"
@@ -130,6 +141,50 @@ func padInt(v int64) string {
 	return strings.Repeat("0", padWidth-len(s)) + s
 }
 
+// logDirName is the store subdirectory holding one spilled log per job.
+const logDirName = "logs"
+
+// logFileName maps a job id to a name that cannot escape the log directory.
+// Ids are normally UUIDs, but a record can also be written from outside
+// (an external backend's handle, a hand-made request), so the name is
+// filtered and, when the id needed filtering, salted with a hash of the
+// original so two ids that differ only in unsafe characters do not collide.
+func logFileName(jobID string) string {
+	var b strings.Builder
+	filtered := false
+	for _, r := range jobID {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			filtered = true
+			b.WriteRune('_')
+		}
+	}
+	name := b.String()
+	degenerate := false
+	if name == "" || name == "." || name == ".." {
+		name, degenerate = "job", true
+	}
+	// A file name that starts with a dot is legal but reads like a traversal;
+	// an operator scanning the log directory should not have to think about it.
+	for strings.HasPrefix(name, ".") {
+		name, degenerate = "_"+name[1:], true
+	}
+	if len(name) > 128 {
+		name = name[:128]
+	}
+	if filtered || degenerate {
+		h := uint32(2166136261)
+		for _, r := range jobID {
+			h ^= uint32(r)
+			h *= 16777619
+		}
+		name += "-" + strconv.FormatUint(uint64(h), 16)
+	}
+	return name + ".log"
+}
+
 // numFields/boolFields drive encodeJob: presence means the value is
 // meaningful; absent encodes as absent (empty strings and false booleans
 // are simply not stored).
@@ -150,6 +205,9 @@ func encodeJob(j *api.JobStatus) map[string]string {
 	putStr(relStatus, j.Status)
 	putStr(relErrorMsg, j.ErrorMsg)
 	putStr(relLog, j.Log)
+	if j.LogBytes != 0 {
+		a[relLogBytes] = strconv.FormatInt(j.LogBytes, 10)
+	}
 	putStr(relDeployManager, j.DeployManager)
 	putStr(relFilehost, j.Filehost)
 	putStr(relExitReason, j.ExitReason)
@@ -215,6 +273,7 @@ func decodeJob(jobID string, a map[string]string) *api.JobStatus {
 	j.ReqCPU = int(parseInt(a[relReqCPU]))
 	j.ReqRAMMB = int(parseInt(a[relReqRAMMB]))
 	j.MemPeakMB = parseInt(a[relMemPeakMB])
+	j.LogBytes = parseInt(a[relLogBytes])
 	applyStatusFlags(j)
 	return j
 }
@@ -364,6 +423,21 @@ func applyStatusFlags(j *api.JobStatus) {
 func parseInt(s string) int64 {
 	v, _ := strconv.ParseInt(s, 10, 64)
 	return v
+}
+
+// liveStatus reports whether a stored status is not history yet: queued and
+// running (and, to be safe, anything unrecognized) belong to work still in
+// flight. The retention sweep keeps those however old they are, because
+// deleting the record of live work strands it — an external job whose record is
+// gone is not restored for polling after a restart, and a running pipeline
+// loses the step graph its sequencer is advancing. Age makes history; it does
+// not make in-flight work historical.
+func liveStatus(status string) bool {
+	switch status {
+	case api.StatusDone, api.StatusFailed, api.StatusCancelled:
+		return false
+	}
+	return true
 }
 
 // month formats a unix time the way the aggregate endpoints report months
