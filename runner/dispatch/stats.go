@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -88,6 +91,12 @@ func FetchStats(ctx context.Context, client *http.Client, backend string, since 
 // with its own deadline, and returns what answered together with the backends
 // that are missing, named.
 //
+// self is this runner's own base URL (normally derived from the request). A
+// backend entry that names it is skipped: the caller already merges this
+// runner's local numbers, so asking itself as well counts its records twice.
+// The skip is logged rather than reported as missing — the backend answered,
+// it is just this runner. An empty self disables the check.
+//
 // Concurrent because the caller is waiting on the fleet: asked in sequence, the
 // request paid every backend's latency one after another, and one host that
 // accepts connections and never replies put a full timeout in front of an
@@ -98,7 +107,7 @@ func FetchStats(ctx context.Context, client *http.Client, backend string, since 
 //
 // One goroutine per configured backend, which is a handful of runners by
 // construction and never a caller-supplied count.
-func FleetStats(ctx context.Context, backends []string, since int64, timeout time.Duration) ([]*api.JobStats, []api.MissingBackend) {
+func FleetStats(ctx context.Context, backends []string, self string, since int64, timeout time.Duration) ([]*api.JobStats, []api.MissingBackend) {
 	if len(backends) == 0 {
 		return nil, nil
 	}
@@ -112,8 +121,25 @@ func FleetStats(ctx context.Context, backends []string, since int64, timeout tim
 
 	answered := make([]*api.JobStats, len(backends))
 	missed := make([]*StatsError, len(backends))
+	skip := make([]bool, len(backends))
+	asked := false
+	for i, backend := range backends {
+		if self != "" && sameRunner(backend, self) {
+			skip[i] = true
+			slog.Warn("Fleet stats: backend is this runner; counting it once", "backend", backend)
+			continue
+		}
+		asked = true
+	}
+	if !asked {
+		return nil, nil
+	}
+
 	var wg sync.WaitGroup
 	for i, backend := range backends {
+		if skip[i] {
+			continue
+		}
 		wg.Add(1)
 		go func(i int, backend string) {
 			defer wg.Done()
@@ -137,6 +163,9 @@ func FleetStats(ctx context.Context, backends []string, since int64, timeout tim
 	var remotes []*api.JobStats
 	var failed []api.MissingBackend
 	for i, backend := range backends {
+		if skip[i] {
+			continue
+		}
 		if answered[i] != nil {
 			remotes = append(remotes, answered[i])
 			continue
@@ -149,6 +178,41 @@ func FleetStats(ctx context.Context, backends []string, since int64, timeout tim
 		failed = append(failed, api.MissingBackend{Backend: backend, Reason: missed[i].Reason})
 	}
 	return remotes, failed
+}
+
+// sameRunner reports whether two runner base URLs name the same listener.
+// Only the origin matters: host and port, with default ports filled in so
+// "https://x" and "https://x:443" compare equal, and any path ignored (the
+// fan-out appends /api/stats). The scheme is not compared: one listener serves
+// plain HTTP or TLS depending on whether a cert was pushed, and it cannot share
+// a host:port with another runner.
+func sameRunner(a, b string) bool {
+	ka, ok := runnerOrigin(a)
+	if !ok {
+		return false
+	}
+	kb, ok := runnerOrigin(b)
+	return ok && ka == kb
+}
+
+func runnerOrigin(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" {
+		return "", false
+	}
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	if port == "" {
+		return "", false
+	}
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port), true
 }
 
 // MergeStats combines local and remote stats into one fleet-wide

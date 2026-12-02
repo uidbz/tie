@@ -120,6 +120,30 @@ func TestValidateConfigWarnings(t *testing.T) {
 	}
 }
 
+func TestValidateConfigWarnsAboutSelfBackend(t *testing.T) {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		t.Skip("no hostname to compare against")
+	}
+	short := strings.SplitN(host, ".", 2)[0]
+
+	fresh := defaultServerConfig()
+	fresh.Address = ":1163"
+	fresh.Backends = []string{
+		"https://" + short + ":1163",           // this machine, same listen port
+		"http://localhost:1163",                // loopback, and Address binds all
+		"https://not-this-runner.invalid:1163", // a real peer
+	}
+
+	joined := strings.Join(validateConfig(&fresh), "\n")
+	if n := strings.Count(joined, "looks like this runner itself"); n != 2 {
+		t.Errorf("self-entry warnings = %d, want 2 (hostname and loopback):\n%s", n, joined)
+	}
+	if strings.Contains(joined, "not-this-runner") {
+		t.Errorf("warned about a peer:\n%s", joined)
+	}
+}
+
 func TestReloadConfigSwapsHotFields(t *testing.T) {
 	withScratchConfig(t)
 

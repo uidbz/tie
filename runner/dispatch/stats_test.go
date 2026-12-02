@@ -106,7 +106,7 @@ func TestFleetStatsIsConcurrent(t *testing.T) {
 	backends := []string{slow(), slow()}
 
 	start := time.Now()
-	got, missing := FleetStats(context.Background(), backends, 0, 2*time.Second)
+	got, missing := FleetStats(context.Background(), backends, "", 0, 2*time.Second)
 	elapsed := time.Since(start)
 
 	if len(missing) != 0 {
@@ -129,7 +129,7 @@ func TestFleetStatsNamesTheBackendsThatAreMissing(t *testing.T) {
 	dead.Close()
 
 	got, missing := FleetStats(context.Background(),
-		[]string{dead.URL, good.URL, slow.URL, broken.URL}, 0, 150*time.Millisecond)
+		[]string{dead.URL, good.URL, slow.URL, broken.URL}, "", 0, 150*time.Millisecond)
 
 	if len(got) != 1 || got[0].Total != 10 {
 		t.Fatalf("answers to merge: %+v, want just the healthy backend", got)
@@ -152,7 +152,7 @@ func TestFleetStatsNamesTheBackendsThatAreMissing(t *testing.T) {
 
 // Nothing asked, nothing missing: a fleet of one answers with the old shape.
 func TestFleetStatsWithoutBackends(t *testing.T) {
-	got, missing := FleetStats(context.Background(), nil, 0, time.Second)
+	got, missing := FleetStats(context.Background(), nil, "", 0, time.Second)
 	if got != nil || missing != nil {
 		t.Errorf("got %v / missing %v, want nothing", got, missing)
 	}
@@ -172,7 +172,7 @@ func TestFleetStatsMergeDoesNotDependOnArrivalOrder(t *testing.T) {
 
 	var first *api.JobStats
 	for round := 0; round < 3; round++ {
-		got, missing := FleetStats(context.Background(), backends, 0, 2*time.Second)
+		got, missing := FleetStats(context.Background(), backends, "", 0, 2*time.Second)
 		if len(missing) != 0 {
 			t.Fatalf("round %d: %+v", round, missing)
 		}
@@ -191,6 +191,25 @@ func TestFleetStatsMergeDoesNotDependOnArrivalOrder(t *testing.T) {
 	}
 }
 
+// A runner that lists itself in Backends must not have its own numbers counted
+// twice: the caller already merges its local stats, so the self entry is
+// skipped (with a trailing slash normalized away) and is not reported as
+// missing — it answered, it is just this runner.
+func TestFleetStatsSkipsTheCallingRunner(t *testing.T) {
+	self := answeringBackend(t, &api.JobStats{Total: 99, Succeeded: 99}, 0, 0)
+	peer := answeringBackend(t, &api.JobStats{Total: 10, Succeeded: 10}, 0, 0)
+
+	got, missing := FleetStats(context.Background(),
+		[]string{self.URL + "/", peer.URL}, self.URL, 0, time.Second)
+
+	if len(missing) != 0 {
+		t.Fatalf("self entry reported missing: %+v", missing)
+	}
+	if len(got) != 1 || got[0].Total != 10 {
+		t.Fatalf("answers to merge = %+v, want only the peer's 10", got)
+	}
+}
+
 // A cancelled request stops paying for the rest of the fleet: the fan-out's
 // deadline must not outlive the caller that walked away.
 func TestFleetStatsStopsWhenTheRequestGoesAway(t *testing.T) {
@@ -206,7 +225,7 @@ func TestFleetStatsStopsWhenTheRequestGoesAway(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 		cancel()
 	}()
-	got, missing := FleetStats(ctx, []string{srv.URL, srv.URL}, 0, 5*time.Second)
+	got, missing := FleetStats(ctx, []string{srv.URL, srv.URL}, "", 0, 5*time.Second)
 	cancel()
 
 	if len(got) != 0 {

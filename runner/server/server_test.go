@@ -113,11 +113,13 @@ type harness struct {
 	storeName  string
 	adminToken string
 	extDir     string
+	backends   []string
 }
 
 func newHarness(t *testing.T, cfg harnessCfg) *harness {
 	t.Helper()
-	h := &harness{t: t, adminToken: "admintok", storeName: "tie", extDir: cfg.extDir, filehost: cfg.filehost}
+	h := &harness{t: t, adminToken: "admintok", storeName: "tie", extDir: cfg.extDir, filehost: cfg.filehost,
+		backends: append([]string(nil), cfg.backends...)}
 	if cfg.extDir == "" {
 		cfg.extDir = t.TempDir()
 		h.extDir = cfg.extDir
@@ -167,7 +169,7 @@ func newHarness(t *testing.T, cfg harnessCfg) *harness {
 		Fleet: h.fleetReg,
 		Dispatch: &dispatch.Router{
 			Capabilities: func() []string { return caps },
-			Backends:     func() []string { return cfg.backends },
+			Backends:     func() []string { return h.backends },
 			ResolveSpec:  h.sched.SpecFor,
 			CanFit:       h.sched.CanFit,
 		},
@@ -176,7 +178,7 @@ func newHarness(t *testing.T, cfg harnessCfg) *harness {
 		AdminToken:      func() string { return h.adminToken },
 		FleetJoinToken:  func() string { return cfg.joinToken },
 		FleetSeed:       func() string { return cfg.seedURL },
-		Backends:        func() []string { return cfg.backends },
+		Backends:        func() []string { return h.backends },
 		Capabilities:    func() []string { return caps },
 		StatsTimeout:    func() time.Duration { return cfg.statsTimeout },
 		ScheduleCount:   func() int { return cfg.scheduleCnt },
@@ -437,6 +439,37 @@ func TestStatsFleetFanOutNamesMissingBackends(t *testing.T) {
 	if elapsed > time.Second {
 		t.Errorf("one down backend cost %v; it gets a %v deadline and the fan-out is concurrent",
 			elapsed, 200*time.Millisecond)
+	}
+}
+
+// A runner that lists itself in Backends (the seed in the field did) must not
+// have its own numbers added twice: the fan-out drops the entry that is this
+// runner, and it is not named as missing — it answered, it is just us.
+func TestStatsDoesNotCountTheRunnerItselfTwice(t *testing.T) {
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(api.JobStats{Total: 40, Succeeded: 40})
+	}))
+	t.Cleanup(peer.Close)
+
+	h := newHarness(t, harnessCfg{})
+	h.st.UpsertJob(&api.JobStatus{JobID: "local-1", Status: api.StatusDone, Handler: "x:v1"})
+	// The trailing slash exercises origin normalization: this is the same
+	// listener the request arrives on.
+	h.backends = []string{h.srv.URL + "/", peer.URL}
+
+	rec := h.do(http.MethodGet, "/api/stats", "", "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stats: %d %s", rec.Code, rec.Body.String())
+	}
+	var reply api.StatsReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Total != 41 {
+		t.Errorf("Total = %d, want 41 (local 1 + peer 40, not this runner twice): %s", reply.Total, rec.Body.String())
+	}
+	if len(reply.MissingBackends) != 0 {
+		t.Errorf("MissingBackends = %+v; the self entry answered and must not be reported missing", reply.MissingBackends)
 	}
 }
 
