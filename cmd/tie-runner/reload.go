@@ -10,6 +10,8 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"reflect"
@@ -152,6 +154,10 @@ func validateConfig(fresh *ServerConfig) []string {
 			warnings = append(warnings, fmt.Sprintf("Backends lists %q more than once", b))
 		}
 		seen[b] = true
+		if backendIsSelf(b, fresh.Address) {
+			warnings = append(warnings, fmt.Sprintf(
+				"Backends lists %q, which looks like this runner itself: a runner already considers itself a candidate, so this entry counts its stats twice and distorts job placement — remove it", b))
+		}
 	}
 
 	if fresh.FileServer.Enabled {
@@ -172,6 +178,68 @@ func validateConfig(fresh *ServerConfig) []string {
 			fresh.RetentionDays))
 	}
 	return warnings
+}
+
+// backendIsSelf reports whether a Backends URL names this runner's own
+// listener. It compares the port against Address and the host against the
+// local short hostname (or a loopback name when the listener covers
+// loopback), which catches the literal self-entry the fleet config template
+// warns about. It is best-effort: a public DNS alias or a proxy name cannot be
+// resolved without a request, which is why the stats fan-out also drops self
+// entries it can recognise there.
+func backendIsSelf(backend, address string) bool {
+	u, err := url.Parse(strings.TrimSpace(backend))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	_, port, err := net.SplitHostPort(address)
+	if err != nil || port == "" {
+		return false
+	}
+	backendPort := u.Port()
+	if backendPort == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			backendPort = "80"
+		case "https":
+			backendPort = "443"
+		}
+	}
+	if backendPort != port {
+		return false
+	}
+	host := u.Hostname()
+	if isLoopbackName(host) {
+		return listensOnLoopback(address)
+	}
+	local, err := os.Hostname()
+	if err != nil || local == "" {
+		return false
+	}
+	local = strings.SplitN(local, ".", 2)[0]
+	return strings.EqualFold(strings.SplitN(host, ".", 2)[0], local)
+}
+
+func isLoopbackName(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// listensOnLoopback reports whether address accepts loopback connections:
+// an unspecified/empty host binds every interface, including loopback.
+func listensOnLoopback(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil || host == "" {
+		return true
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
 
 // startConfigReloadSignal wires SIGHUP to reloadConfig, the standard Unix

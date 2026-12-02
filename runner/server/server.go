@@ -191,9 +191,17 @@ func errorResponse(w http.ResponseWriter, errorMsg string) {
 
 // parseSince turns a since query value into a unix cutoff: raw unix
 // seconds, a Go duration, "Nd" day counts, or the 30-day default.
+//
+// A bare integer is always unix seconds. It is tried before ParseDuration
+// because that parser accepts "0" as a zero duration, which would turn
+// since=0 ("everything") into "since now" and answer an empty window. A
+// duration always carries a unit, so nothing else changes.
 func parseSince(s string) int64 {
 	if s == "" {
 		return time.Now().Add(-30 * 24 * time.Hour).Unix()
+	}
+	if ts, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return ts
 	}
 	if strings.HasSuffix(s, "d") {
 		if days, err := strconv.Atoi(strings.TrimSuffix(s, "d")); err == nil {
@@ -202,9 +210,6 @@ func parseSince(s string) int64 {
 	}
 	if d, err := time.ParseDuration(s); err == nil {
 		return time.Now().Add(-d).Unix()
-	}
-	if ts, err := strconv.ParseInt(s, 10, 64); err == nil {
-		return ts
 	}
 	return time.Now().Add(-30 * 24 * time.Hour).Unix()
 }

@@ -198,8 +198,9 @@ func (s *Server) fleetRemoveHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // statsHandler returns aggregate statistics for this runner or the
-// whole fleet. Query params: since (unix/duration/"30d", default 30d
-// except stats default all-time), local=true to skip the fleet merge.
+// whole fleet. Query params: since (unix seconds, a Go duration, or an
+// Nd day count; absent or 0 means the whole history), local=true to skip
+// the fleet merge.
 //
 // A fleet answer says what it could not ask: the reply carries the merged
 // aggregate plus the backends that did not contribute (StatsReply.Failed).
@@ -233,7 +234,9 @@ func (s *Server) statsHandler(w http.ResponseWriter, r *http.Request) {
 	var failed []api.MissingBackend
 	if s.d.Backends != nil {
 		if backends := s.d.Backends(); len(backends) > 0 {
-			remotes, failed = dispatch.FleetStats(r.Context(), backends, since, s.statsTimeout())
+			// The request's own base URL is this runner: a seed that lists
+			// itself in Backends must not have its local numbers added twice.
+			remotes, failed = dispatch.FleetStats(r.Context(), backends, sec.GetBaseURL(r), since, s.statsTimeout())
 		}
 	}
 

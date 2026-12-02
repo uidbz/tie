@@ -35,7 +35,9 @@ the golden fixtures in `testdata/runner/` (see `runner/api`).
   - **FleetJoinToken** — seed-only secret. Gates `POST /api/fleet/register`.
 - **`since` query parameter.** `GET /api/jobs`, `/api/pipelines`,
   `/api/stats` accept `since` as a Unix timestamp, a Go duration (`"720h"`),
-  or a day count (`"30d"`). Filters `user` and `status` are exact matches.
+  or a day count (`"30d"`). A bare integer is always Unix seconds, so
+  `since=0` means "no cutoff" (the whole history). Filters `user` and
+  `status` are exact matches.
 - **Tie integration.** Content is exchanged by hash through the tie
   filehost (`Filehost` config + `Tie-Store` header). `GET /api/filehost`
   tells clients which URL and store to use. Input trees are tie directory
@@ -166,7 +168,9 @@ fleet-wide expiry monitor.
 
 ### stats — GET /api/stats
 
-Query `since` (see conventions) and `local=true` to skip the fleet merge.
+Query `since` (see conventions; absent or `0` means the whole history, unlike
+the 30-day default on `/api/jobs` and `/api/pipelines`) and `local=true` to
+skip the fleet merge.
 A local answer is `JobStats` (`stats.json`). A fleet answer is `StatsReply`
 (`stats-reply.json`): the same aggregate, embedded, plus `MissingBackends` —
 each peer that did not contribute and why (`not reachable`, `no answer before

@@ -150,7 +150,7 @@
     "Method": "GET",
     "Pattern": "/api/stats",
     "Access": "public",
-    "Summary": "aggregate job history (StatsReply: JobStats + MissingBackends); query: since, local",
+    "Summary": "aggregate job history (StatsReply: JobStats + MissingBackends); query: since (unix/duration/Nd, 0=all), local",
     "Doc": "stats"
   },
   {
