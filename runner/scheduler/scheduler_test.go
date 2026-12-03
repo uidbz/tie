@@ -248,16 +248,23 @@ func TestScanAndFitSkipsUnfitJobs(t *testing.T) {
 
 	// The big job is admitted first (it reserved the pool); the small job
 	// must wait, so release big, then the scan admits small.
-	waitUntil(t, "big running", func() bool { return len(env.m.RunningJobs()) == 1 })
+	waitUntil(t, "big running", func() bool {
+		running := env.m.RunningJobs()
+		return len(running) == 1 && running[0].JobID == big.JobID
+	})
 	if err := env.m.Cancel(big.JobID); err != nil {
 		t.Fatal(err)
 	}
 	env.waitFinished(t)
 
-	waitUntil(t, "small running", func() bool { return len(env.m.RunningJobs()) == 1 })
-	if got := env.m.RunningJobs()[0].JobID; got != small.JobID {
-		t.Errorf("running = %q, want small %q", got, small.JobID)
-	}
+	// OnFinished fires before runJob releases the finished job's slot, so
+	// right after waitFinished the big job is still in RunningJobs. Wait for
+	// small itself; "one job running" would match big and then race the
+	// hand-over (the indexed read used to panic when it lost).
+	waitUntil(t, "small running", func() bool {
+		running := env.m.RunningJobs()
+		return len(running) == 1 && running[0].JobID == small.JobID
+	})
 	if err := env.m.Cancel(small.JobID); err != nil {
 		t.Fatal(err)
 	}
