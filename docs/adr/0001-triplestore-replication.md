@@ -113,7 +113,11 @@ keep **blob replication separate** (#159):
 - Reaper safety across sites: a blob referenced only by triples at another
   site can be reaped locally. Replicated stores must either replicate
   retention with the blob or run the reaper only on the primary site's
-  stores. This must be settled before the first cross-site deployment.
+  stores. SETTLED (2026-12-04): retention replicates with the blob —
+  the P1 replicator carries the source's expiry on every push (permanent
+  uploads carry as `infinite`, so a stricter target default cannot stamp
+  them). Each site's reaper then ages blobs out independently; the reaper
+  stays per-store and needs no primary-only mode.
 
 ## Open questions
 
