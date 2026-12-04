@@ -3,10 +3,13 @@ package client
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/uidbz/tie/io/archivelib"
 )
 
 func TestCoverNameScore(t *testing.T) {
@@ -179,5 +182,96 @@ func TestTagBlockSize(t *testing.T) {
 	}
 	if _, ok := tagBlockSize(make([]byte, 100)); ok {
 		t.Error("tagBlockSize(garbage) ok, want false")
+	}
+}
+
+// TestZipCoverBytesPathRanking pins the single archive ranking: same
+// filename, worse location must lose. Written in zip order the way the old
+// name-only score would have kept the buried copy.
+func TestZipCoverBytesPathRanking(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range []string{"covers/cover.jpg", "cover.jpg"} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	if _, member, err := zipCoverBytes(bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatalf("zipCoverBytes: %v", err)
+	} else if member != "cover.jpg" {
+		t.Errorf("zipCoverBytes member = %q, want cover.jpg (root beats covers/ folder)", member)
+	}
+}
+
+// TestBestArchiveCoverMemberPathRanking: the non-zip member ranking shares
+// coverPathScore with the zip one.
+func TestBestArchiveCoverMemberPathRanking(t *testing.T) {
+	members := []archivelib.Member{
+		{Name: "scans/front.jpg", Kind: archivelib.Image},
+		{Name: "cover.jpg", Kind: archivelib.Image},
+	}
+	if got := bestArchiveCoverMember(members); got != "cover.jpg" {
+		t.Errorf("bestArchiveCoverMember = %q, want cover.jpg (root beats scans/ folder)", got)
+	}
+}
+
+// TestHTTPRangeReaderRangeIgnored: a host that answers every Range request
+// with 200 and the whole body must be asked once, not re-downloaded per
+// ReadAt.
+func TestHTTPRangeReaderRangeIgnored(t *testing.T) {
+	data := []byte("0123456789abcdef")
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Write(data)
+	}))
+	defer srv.Close()
+	r := &httpRangeReader{client: srv.Client(), url: srv.URL, size: int64(len(data))}
+	got := make([]byte, 4)
+	if n, err := r.ReadAt(got, 0); err != nil || n != 4 || string(got) != "0123" {
+		t.Fatalf("first ReadAt = (%d, %v) %q, want 0123", n, err, got)
+	}
+	if _, err := r.ReadAt(got, 8); !errors.Is(err, errRangeIgnored) {
+		t.Errorf("second ReadAt err = %v, want errRangeIgnored", err)
+	}
+	if requests != 1 {
+		t.Errorf("server saw %d requests, want 1: a Range-ignorant host must not be re-downloaded", requests)
+	}
+}
+
+// TestArchiveBlobUnder: the import cover step reads the archive blob's
+// address from the destination listing instead of hashing the file again.
+func TestArchiveBlobUnder(t *testing.T) {
+	tc := NewTieClient(TestingConfig())
+	requireServer(t, tc)
+	root := uniqueTestPath(t)
+	uid, err := tc.MkTieDirAll(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := tc.NewBatch()
+	b.Add("archive-blob", "tie-type", "audio-archive")
+	b.Add("archive-blob", "filename", "album.flac.zip")
+	b.Add("archive-blob", "parent", string(uid))
+	if _, err := tc.Batch(b); err != nil {
+		t.Fatal(err)
+	}
+	got, err := archiveBlobUnder(tc, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "archive-blob" {
+		t.Errorf("archiveBlobUnder = %q, want archive-blob", got)
+	}
+	if _, err := archiveBlobUnder(tc, DirUID(root+"/empty")); err == nil {
+		t.Error("archiveBlobUnder(missing dir) = nil error, want failure")
 	}
 }
