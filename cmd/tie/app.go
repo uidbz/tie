@@ -30,11 +30,12 @@ type app struct {
 }
 
 // configExempt are the commands that work without a loaded config: they report
-// on the build itself, or create the config. The empty name is the bare `tie`
+// on the build itself, create the config, or (sync-blobs) address two filehosts
+// purely by URL, with no triplestore involved. The empty name is the bare `tie`
 // invocation, which prints help.
 func configExempt(name string) bool {
 	switch name {
-	case "", "version", "conf", "help", "completion", "generate-shell-completion":
+	case "", "version", "conf", "help", "completion", "generate-shell-completion", "sync-blobs":
 		return true
 	}
 	return false

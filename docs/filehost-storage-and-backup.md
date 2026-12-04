@@ -153,16 +153,21 @@ missing without transferring blobs; the push itself is ordinary
 
 - `GET /-/keys/{store}?cursor=<hash>&limit=<n>` — the store's blob hashes in
   ascending order, strictly after `cursor`; `{"store", "keys", "next"}`.
-  Page with `next` until it is empty. The order is the shard layout's, so a
-  replicator can split the key space by prefix. The listing is a
-  point-in-time walk: blobs written or reaped while paging may or may not
-  appear, so run the diff periodically rather than once.
+  `GET /-/keys` (no store name) addresses the default store, the same way
+  `/-/has` spells it. Page with `next` until it is empty. The order is the
+  shard layout's, so a replicator can split the key space by prefix. The
+  listing is a point-in-time walk: blobs written or reaped while paging may or
+  may not appear, so run the diff periodically rather than once.
 - `POST /-/has` with `{"hashes": [...]}` (up to 10000; store from the
   `Tie-Store` header, else the default) — `{"store", "present", "absent"}`.
 
 Both need read access. `io/fhclient` exposes them as `Client.Keys` and
 `Client.Has`. Retention is not replicated by these primitives: set it on the
 target with the upload's retention headers.
+
+`tie sync-blobs` is the ready-made replicator over these endpoints (plus
+`GET /retention/{hash}` on the source to carry each blob's expiry onto the
+target); see its `--help`.
 
 ## Triple-store (a separate backup concern)
 
