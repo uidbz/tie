@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -113,26 +115,76 @@ func TestSweepLeavesTunnelsAlone(t *testing.T) {
 func TestWakeOnAccess(t *testing.T) {
 	// Two OS-known-free ports make the pool deterministic: the first is
 	// pre-bound (so the pool allocates the second), and a fake backend
-	// listener starts on the allocated port shortly after.
-	probe, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := probe.Addr().(*net.TCPAddr).Port
-	probe.Close()
-
-	blocked, err := net.Listen("tcp", fmt.Sprintf(":%d", base))
-	if err != nil {
-		t.Fatal(err)
+	// listener starts on the allocated port once the start is underway.
+	//
+	// The blocked slot is held as a live listener for the whole test:
+	// the old probe-:0, Close, re-bind left the port free for a few
+	// microseconds, where another test binary's :0 allocation could
+	// claim it — the re-bind then flaked with EADDRINUSE under
+	// -count/go test ./... (parallel package binaries).
+	var blocked net.Listener
+	var base int
+	for attempt := 0; ; attempt++ {
+		if attempt >= 20 {
+			t.Fatal("could not claim a free port pair")
+		}
+		ln, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := ln.Addr().(*net.TCPAddr).Port
+		// Verify the backend slot is free too before committing to the
+		// pair (the pool must be able to probe base+1).
+		probe, err := net.Listen("tcp", fmt.Sprintf(":%d", p+1))
+		if err != nil {
+			ln.Close()
+			continue
+		}
+		probe.Close()
+		blocked, base = ln, p
+		break
 	}
 	defer blocked.Close()
 
-	// Backend appears ~10ms in, exercising the bounded readiness wait.
+	bin, argsLog, _ := writeFakeCLI(t, "true 0")
+
+	// The fake CLI never binds the published port, so a stand-in backend
+	// listener does. It waits for the docker "run" to land in the fake's
+	// call log: the pool has probed base+1 free by then, so the backend
+	// never races the pool's own bind probe (binding earlier makes the
+	// wake find no port). It is torn down when the test ends — the old
+	// unconditional 2s hold leaked live listeners into later -count
+	// iterations, where they poisoned the next iteration's pool probe.
+	// Appearing after the start still exercises the bounded readiness
+	// wait (dial polls at 1ms; the bind lands well inside the 2s).
+	backendStop := make(chan struct{})
+	backendDone := make(chan net.Listener, 1)
 	go func() {
-		time.Sleep(10 * time.Millisecond)
-		if ln, err := net.Listen("tcp", fmt.Sprintf(":%d", base+1)); err == nil {
-			defer ln.Close()
-			time.Sleep(2 * time.Second)
+		// The fake CLI logs one argument per line: a line equal to
+		// "run" means the docker run (and with it the pool's port
+		// probe) has happened.
+		for {
+			if b, _ := os.ReadFile(argsLog); strings.Contains("\n"+string(b), "\nrun\n") {
+				break
+			}
+			select {
+			case <-backendStop:
+				backendDone <- nil
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", base+1))
+		if err != nil {
+			backendDone <- nil
+			return
+		}
+		backendDone <- ln
+	}()
+	defer func() {
+		close(backendStop)
+		if ln := <-backendDone; ln != nil {
+			ln.Close()
 		}
 	}()
 
@@ -142,7 +194,6 @@ func TestWakeOnAccess(t *testing.T) {
 		startOnAccessReadyTimeout, startOnAccessReadyInterval = oldTimeout, oldInterval
 	}()
 
-	bin, argsLog, _ := writeFakeCLI(t, "true 0")
 	m := New(Config{
 		Images: images.New(nil, images.Image{
 			Name: "svc:v1", IsService: true, ServiceInternalPort: 8080, ServiceStartOnAccess: true,
