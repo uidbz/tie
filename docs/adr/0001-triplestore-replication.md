@@ -1,6 +1,6 @@
 # ADR 0001: Triplestore replication across instances
 
-- Status: Proposed
+- Status: Accepted (phased: P1 blobs+reaper, P2 op-log, P3 replicas; multi-primary rejected)
 - Issue: #161
 - Related: #159 (filehost replication primitives), #160 (resumable uploads)
 
