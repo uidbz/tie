@@ -349,6 +349,7 @@ func newRootCommand(a *app) *cli.Command {
 			cmdMedia(a),
 			cmdHistory(a),
 			cmdPlaylist(a),
+			cmdSyncBlobs(a),
 		},
 	}
 }

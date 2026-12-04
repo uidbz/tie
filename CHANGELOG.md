@@ -6,6 +6,27 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **`tie sync-blobs`: one-shot blob replication between two filehosts
+  (ADR-0001 P1, blob half).** It pages the source store's key list
+  (`GET /-/keys`), asks the target which keys it already holds (`POST /-/has`
+  in `--batch`-sized groups), and pushes only the set difference through the
+  ordinary `PUT /upload/{hash}` path in ascending hash order, carrying each
+  blob's retention over explicitly (`GET /retention/{hash}` on the source ->
+  the upload's `Tie-Retention` on the target, so permanent blobs stay
+  permanent and a target store's `DefaultRetention` cannot stamp replicated
+  data). `--dry-run` reports the planned pushes and bytes without moving
+  anything; `--all` syncs several stores pairwise by name; the run prints one
+  summary line per store (scanned/missing/pushed/bytes). The new `GET /-/keys`
+  spelling (no store name = the default store, mirroring `/-/has`) closes the
+  gap where the `{store}` wildcard could not address the default store. The
+  reaper half of P1 and cross-site retention policy remain open questions of
+  the ADR.
+- **`io/fhclient` gained `Client.Retention`** (the `GET /retention/{hash}`
+  answer) and `io/synclib` carries the replication diff/push loop; both are
+  what `tie sync-blobs` runs on.
+
 ## [0.11.3] - 2026-11-30
 
 ### Added

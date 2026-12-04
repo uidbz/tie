@@ -93,6 +93,25 @@ func TestKeysPagination(t *testing.T) {
 	}
 }
 
+// GET /-/keys (no store name) answers the default store, the same spelling
+// POST /-/has uses: the {store} wildcard cannot match an empty segment, so
+// the replicator's default-store listing needs this route.
+func TestKeysDefaultStoreRoute(t *testing.T) {
+	h := newTestServer(t)
+	want := putTestBlobs(t, h, 3)
+	r, code := getKeys(t, h.hs.URL+"/-/keys?limit=2")
+	if code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	if r.Store != "default" || len(r.Keys) != 2 || r.Next == "" {
+		t.Fatalf("first page = %+v", r)
+	}
+	r2, code := getKeys(t, h.hs.URL+"/-/keys?cursor="+r.Next)
+	if code != http.StatusOK || !slices.Equal(append(r.Keys, r2.Keys...), want) || r2.Next != "" {
+		t.Fatalf("paged default-store keys = %+v %+v, want %v", r, r2, want)
+	}
+}
+
 // POST /-/has splits the request into present and absent hashes.
 func TestHasBatch(t *testing.T) {
 	h := newTestServer(t)

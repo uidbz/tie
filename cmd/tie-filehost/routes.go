@@ -60,6 +60,11 @@ func (s *server) routes(mux *http.ServeMux, store *auth.Store) {
 	mux.HandleFunc("GET /-/version", store.Require(auth.AccessRead, s.versionHandler))
 	// Replication primitives (#159): read-only, so read access suffices.
 	mux.HandleFunc("GET /-/keys/{store}", store.Require(auth.AccessRead, s.keysHandler))
+	// The default store spelled the way /-/has spells it — no store name.
+	// The {store} wildcard above cannot match an empty segment, so the
+	// replicator's "sync the default store" case needs its own route;
+	// keysHandler already resolves an empty name to the default store.
+	mux.HandleFunc("GET /-/keys", store.Require(auth.AccessRead, s.keysHandler))
 	mux.HandleFunc("POST /-/has", store.Require(auth.AccessRead, s.hasHandler))
 	mux.HandleFunc("GET /{hash}", store.Require(auth.AccessRead, s.withHash(s.downloadHandler)))
 	mux.HandleFunc("HEAD /{hash}", store.Require(auth.AccessRead, s.withHash(s.statHandler)))

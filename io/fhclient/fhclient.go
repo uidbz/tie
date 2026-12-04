@@ -322,7 +322,8 @@ type KeysPage struct {
 
 // Keys lists the blob hashes of store in ascending order, strictly after
 // cursor ("" = from the start), at most limit per page (0 = the server
-// default). Page with the returned Next until it is "".
+// default). Page with the returned Next until it is "" An empty store names
+// the filehost's default store (the same spelling Has uses).
 func (c *Client) Keys(ctx context.Context, store, cursor string, limit int) (KeysPage, error) {
 	if cursor != "" && !metadata.IsHexHash(cursor) {
 		return KeysPage{}, fmt.Errorf("fhclient: cursor %q is not a content address", cursor)
@@ -334,7 +335,13 @@ func (c *Client) Keys(ctx context.Context, store, cursor string, limit int) (Key
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
 	}
+	// An empty store names the filehost's default store, spelled the way
+	// Has spells it (no store name). The /-/keys/{store} route cannot match
+	// an empty segment, so the name-less request goes to /-/keys.
 	u := c.URL + "/-/keys/" + url.PathEscape(store)
+	if store == "" {
+		u = c.URL + "/-/keys"
+	}
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
@@ -394,6 +401,48 @@ func (c *Client) Has(ctx context.Context, hashes []string) (present, absent []st
 		return nil, nil, err
 	}
 	return r.Present, r.Absent, nil
+}
+
+// RetentionInfo is a blob's current retention as the filehost reports it
+// (GET /retention/{hash}).
+type RetentionInfo struct {
+	// ExpiresAt is a unix timestamp; 0 means permanent (infinite).
+	ExpiresAt int64 `json:"expires_at"`
+	// HasOwner reports that the entry carries an owner token hash. The hash
+	// itself is never returned.
+	HasOwner bool `json:"has_owner"`
+}
+
+// Retention reports the expiry the filehost holds for hash (GET
+// /retention/{hash}). A blob absent from the retention index — a permanent
+// blob, or one no store holds at all — answers 200 with a zero ExpiresAt, so
+// callers must not read that as "the blob is gone"; use Stat for existence.
+func (c *Client) Retention(hash string) (RetentionInfo, error) {
+	return c.RetentionContext(context.Background(), hash)
+}
+
+// RetentionContext is Retention carrying the caller's context (#114).
+func (c *Client) RetentionContext(ctx context.Context, hash string) (RetentionInfo, error) {
+	if !metadata.IsHexHash(hash) {
+		return RetentionInfo{}, fmt.Errorf("fhclient: %q is not a content address", hash)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+"/retention/"+hash, nil)
+	if err != nil {
+		return RetentionInfo{}, err
+	}
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return RetentionInfo{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return RetentionInfo{}, fmt.Errorf("retention %s: %s%s", hash, resp.Status, readSnip(resp.Body))
+	}
+	var info RetentionInfo
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		return RetentionInfo{}, err
+	}
+	return info, nil
 }
 
 // readSnip returns a short, printable excerpt of a response body for an error
