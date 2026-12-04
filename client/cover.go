@@ -42,7 +42,6 @@ import (
 	"github.com/uidbz/tie/io/archivelib"
 	"github.com/uidbz/tie/io/getlib"
 	"github.com/uidbz/tie/io/putlib"
-	"github.com/uidbz/tie/metadata"
 	"github.com/uidbz/tie/metadata/tag"
 )
 
@@ -819,6 +818,13 @@ func coverArtHash(host FileHost, data []byte, dryRun bool) (string, error) {
 
 const maxCoverArtBytes = 32 << 20
 
+// maxArchiveCoverBlobBytes bounds the full-archive fallback in
+// archiveCoverBytes. A range-capable filehost never takes this path for a
+// zip; it exists so a non-zip blob (or a filehost that ignores Range)
+// cannot make the client buffer an archive of unbounded size just to find
+// its cover.
+const maxArchiveCoverBlobBytes = 512 << 20
+
 // --- embedded pictures ---
 
 const (
@@ -956,23 +962,23 @@ func embeddedCoverIn(prefix []byte) (pic []byte, parsed bool) {
 
 // setArchiveCoverFromFile records artwork extracted from a just-imported local
 // archive. It is best effort: a missing member or failed upload leaves the
-// album import successful and the archive coverless.
-func (tc *TieClient) setArchiveCoverFromFile(archivePath, member string, host FileHost) error {
+// album import successful and the archive coverless. The archive blob has
+// already been hashed and uploaded by ImportFile, so its address comes from
+// the destination's file listing: this pass reads only the member it needs,
+// it never re-reads or re-hashes the whole archive.
+func (tc *TieClient) setArchiveCoverFromFile(uid DirUID, archivePath, member string, host FileHost) error {
 	if member == "" {
 		return nil
+	}
+	hash, err := archiveBlobUnder(tc, uid)
+	if err != nil {
+		return err
 	}
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	hash, err := metadata.HashReader(f)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
 	rc, err := archivelib.Open(f, member)
 	if err != nil {
 		return err
@@ -990,6 +996,23 @@ func (tc *TieClient) setArchiveCoverFromFile(archivePath, member string, host Fi
 		return err
 	}
 	return SetCover(tc, hash, coverHash, "archive:"+member)
+}
+
+// archiveBlobUnder returns the address of the archive blob stored directly
+// under uid. ImportFile has recorded it by the time an import reaches its
+// cover step, which is why setArchiveCoverFromFile can trust the listing
+// instead of hashing the archive again.
+func archiveBlobUnder(tc *TieClient, uid DirUID) (string, error) {
+	d, err := ReadTieDir(tc, uid)
+	if err != nil {
+		return "", err
+	}
+	for _, a := range d.Archives {
+		if a.Hash != "" && strings.HasSuffix(str(a.TieType), "-archive") {
+			return a.Hash, nil
+		}
+	}
+	return "", fmt.Errorf("no archive blob under %s", uid)
 }
 
 // --- archive artwork ---
@@ -1010,21 +1033,27 @@ func archiveCoverBytes(tc *TieClient, host FileHost, hash string) ([]byte, strin
 	head := make([]byte, 4)
 	if _, err := ra.ReadAt(head, 0); err == nil && isZipHead(head) {
 		data, member, err := zipCoverBytes(ra, size)
-		if err != nil {
+		if err == nil {
+			return data, member, nil
+		}
+		if !ra.rangeIgnored {
 			return nil, "", err
 		}
-		return data, member, nil
+		// The filehost answers Range requests with the whole body, so the
+		// central-directory read failed instead of re-streaming the blob:
+		// fall through to a single full read.
 	}
-	// Non-zip archives: fall back to a full read and archivelib.
-	r, err := getlib.ReadFile(client, host.URL, hash)
+	// Non-zip archives, or a filehost that ignores Range: one full read,
+	// bounded by size, and the fetched bytes are reused in place rather
+	// than copied again for the member extraction.
+	if size > maxArchiveCoverBlobBytes {
+		return nil, "", fmt.Errorf("archive cover fallback: blob %s is %d bytes, over the %d byte limit", hash, size, maxArchiveCoverBlobBytes)
+	}
+	blob, err := getlib.ReadBytes(client, host.URL, hash)
 	if err != nil {
 		return nil, "", err
 	}
-	blob, err := io.ReadAll(r)
-	if err != nil {
-		return nil, "", err
-	}
-	members, err := archivelib.List(bytes.NewReader(blob))
+	members, err := archivelib.List(blob)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1032,7 +1061,7 @@ func archiveCoverBytes(tc *TieClient, host FileHost, hash string) ([]byte, strin
 	if member == "" {
 		return nil, "", ErrNoCover
 	}
-	rc, err := archivelib.Open(bytes.NewReader(blob), member)
+	rc, err := archivelib.Open(blob, member)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1052,6 +1081,14 @@ func isZipHead(head []byte) bool {
 		(head[2] == 3 || head[2] == 5)
 }
 
+// archiveMemberScore ranks an archive member path with the same rule as the
+// directory walk: filename evidence plus coverPathScore's location bonus.
+// zipCoverBytes and bestArchiveCoverMember share it so archive artwork is
+// ranked once, not twice with drifting rules.
+func archiveMemberScore(rel string) int {
+	return CoverNameScore(rel) + coverPathScore(rel)
+}
+
 func zipCoverBytes(ra io.ReaderAt, size int64) ([]byte, string, error) {
 	zr, err := zip.NewReader(ra, size)
 	if err != nil {
@@ -1063,7 +1100,7 @@ func zipCoverBytes(ra io.ReaderAt, size int64) ([]byte, string, error) {
 		if f.FileInfo().IsDir() || !isImageName(f.Name) {
 			continue
 		}
-		if score := CoverNameScore(f.Name); score > bestScore {
+		if score := archiveMemberScore(f.Name); score > bestScore {
 			best, bestScore = f, score
 		}
 	}
@@ -1100,18 +1137,26 @@ func bestArchiveCoverMember(members []archivelib.Member) string {
 		if m.Kind != archivelib.Image || !isImageName(m.Name) {
 			continue
 		}
-		if score := CoverNameScore(m.Name); score > bestScore {
+		if score := archiveMemberScore(m.Name); score > bestScore {
 			best, bestScore = m.Name, score
 		}
 	}
 	return best
 }
 
+// errRangeIgnored reports a filehost that answered a Range request with the
+// whole body. A second range request would re-download everything, so the
+// reader stops issuing them and the caller falls back to one full fetch.
+var errRangeIgnored = errors.New("filehost ignored the Range header")
+
 // httpRangeReader is the minimal io.ReaderAt a zip central directory needs.
 type httpRangeReader struct {
 	client *http.Client
 	url    string
 	size   int64
+	// rangeIgnored is set once a request answers 200 instead of 206: every
+	// later ReadAt on this host would re-stream the whole blob.
+	rangeIgnored bool
 }
 
 func (r *httpRangeReader) ReadAt(p []byte, off int64) (int, error) {
@@ -1120,6 +1165,11 @@ func (r *httpRangeReader) ReadAt(p []byte, off int64) (int, error) {
 	}
 	if off >= r.size {
 		return 0, io.EOF
+	}
+	// A host that once ignored Range would re-download the whole blob for
+	// any further ranged read: refuse before the request, not after.
+	if r.rangeIgnored {
+		return 0, errRangeIgnored
 	}
 	end := off + int64(len(p)) - 1
 	if end >= r.size {
@@ -1139,6 +1189,13 @@ func (r *httpRangeReader) ReadAt(p []byte, off int64) (int, error) {
 	case http.StatusPartialContent:
 		return readAtFull(resp.Body, p)
 	case http.StatusOK:
+		// The server ignored Range and is streaming the whole blob. Serving
+		// this read costs nothing extra, but any later one on this host
+		// would re-download it: refuse further reads.
+		if r.rangeIgnored {
+			return 0, errRangeIgnored
+		}
+		r.rangeIgnored = true
 		if _, err := io.CopyN(io.Discard, resp.Body, off); err != nil {
 			return 0, err
 		}

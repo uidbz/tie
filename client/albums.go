@@ -1060,7 +1060,7 @@ func (tie *TieClient) importAlbum(g AlbumGroup, opts AlbumImportOptions) error {
 			return err
 		}
 		if g.ArchiveCover != "" {
-			if err := tie.setArchiveCoverFromFile(g.Files[0], g.ArchiveCover, opts.Host); err != nil {
+			if err := tie.setArchiveCoverFromFile(uid, g.Files[0], g.ArchiveCover, opts.Host); err != nil {
 				tie.log().Warn("archive cover not imported", "archive", g.Files[0], "error", err)
 			}
 		}
