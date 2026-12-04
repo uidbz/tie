@@ -117,7 +117,9 @@ type Manager struct {
 	busyHandlers map[string]bool // handler -> a job of it is running
 	// jobCancels unblocks a local execution whose container has not
 	// finished starting: docker stop cannot reach a container that does
-	// not exist yet, but cancelling the launch context can.
+	// not exist yet, but cancelling the launch context can. Registered
+	// by tryAdmitLocked together with the running entry and dropped with
+	// it, so Cancel always finds both or neither.
 	jobCancels map[string]context.CancelFunc
 
 	usedCPU   int
@@ -190,9 +192,18 @@ func (m *Manager) admit() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, job := range m.queue.List() {
-		if spec, ok := m.tryAdmitLocked(job); ok {
+		// The launch context is created before admission and registered
+		// by tryAdmitLocked under the SAME lock as the running entry:
+		// Cancel must never observe a running job whose launch it cannot
+		// unblock. (Registering it later in runJob left a window where a
+		// launch-window cancel had no cancelRun fallback and returned an
+		// error while the container kept coming up.)
+		runCtx, cancelRun := context.WithCancel(context.Background())
+		if spec, ok := m.tryAdmitLocked(job, cancelRun); ok {
 			m.queue.Remove(job.JobID)
-			go m.runJob(job, spec)
+			go m.runJob(job, spec, runCtx, cancelRun)
+		} else {
+			cancelRun() // candidate refused: release the context
 		}
 	}
 }
@@ -200,7 +211,7 @@ func (m *Manager) admit() {
 // tryAdmitLocked reserves resources for job and records it as running if
 // it can start right now — its handler is idle and its spec fits free
 // capacity. Returns the reserved spec and true on success.
-func (m *Manager) tryAdmitLocked(job *Job) (executor.Spec, bool) {
+func (m *Manager) tryAdmitLocked(job *Job, cancelRun context.CancelFunc) (executor.Spec, bool) {
 	spec, ok := m.specFor(job.JobType)
 	if !ok {
 		return executor.Spec{}, false // not locally schedulable; submission rejects first
@@ -216,6 +227,7 @@ func (m *Manager) tryAdmitLocked(job *Job) (executor.Spec, bool) {
 	m.usedGPU += spec.GPU
 	m.busyHandlers[job.Handler] = true
 	m.running[job.JobID] = job
+	m.jobCancels[job.JobID] = cancelRun
 	return spec, true
 }
 
@@ -227,7 +239,7 @@ func (m *Manager) tryAdmitLocked(job *Job) (executor.Spec, bool) {
 // scanner/sampler goroutines. Every write to it goes through m.mu, and
 // anything handed to the store or to hooks is a snapshot copy; the
 // runtime performs its own writes only through the hooks sinks.
-func (m *Manager) runJob(job *Job, spec executor.Spec) {
+func (m *Manager) runJob(job *Job, spec executor.Spec, runCtx context.Context, cancelRun context.CancelFunc) {
 	m.mu.Lock()
 	job.IsRunning = true
 	job.Status = api.StatusRunning
@@ -250,20 +262,15 @@ func (m *Manager) runJob(job *Job, spec executor.Spec) {
 	m.mu.Unlock()
 	// The launch context makes a cancel reachable before the container
 	// exists: docker stop cannot name a container that was never created,
-	// but cancelling this context unblocks the starting command.
-	runCtx, cancelRun := context.WithCancel(context.Background())
-	m.mu.Lock()
-	m.jobCancels[job.JobID] = cancelRun
-	m.mu.Unlock()
+	// but cancelling this context unblocks the starting command. admit
+	// created it and registered its cancel in jobCancels at admission,
+	// under the same lock as the running entry.
 	info := m.cfg.Local.Run(runCtx, job.JobStatus, executor.RunOptions{
 		Spec:     spec,
 		Settings: job.Settings,
 		Hooks:    m.liveHooks(job),
 	})
 	cancelRun()
-	m.mu.Lock()
-	delete(m.jobCancels, job.JobID)
-	m.mu.Unlock()
 	if err := logSink.Close(); err != nil {
 		slog.Warn("Job log close failed", "job_id", job.JobID, "path", logSink.Path(), "error", err)
 	}
@@ -282,6 +289,10 @@ func (m *Manager) runJob(job *Job, spec executor.Spec) {
 	m.usedGPU -= spec.GPU
 	delete(m.busyHandlers, job.Handler)
 	delete(m.running, job.JobID)
+	// Dropped with the running entry, under one lock: Cancel reads both
+	// maps together, so a job either has its launch cancel reachable or
+	// is gone, never one without the other.
+	delete(m.jobCancels, job.JobID)
 	m.mu.Unlock()
 	m.poke()
 }

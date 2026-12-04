@@ -95,13 +95,40 @@ func TestPortPool(t *testing.T) {
 // and must DROP a stale queue entry instead of handing it out (the real
 // holder re-queues through Release once it actually stops).
 func TestPortPoolBindProbe(t *testing.T) {
-	// Pick a port the OS knows is free, so the range is safe to claim.
-	probe, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
+	// Claim a three-port run the OS reports free and HOLD the first as a
+	// live listener for the whole test. The old probe-:0, Close, re-bind
+	// dance left the ports free for microseconds at a time, and a
+	// parallel test binary's :0 allocation could land in that window —
+	// the follow-up bind then flaked with EADDRINUSE under go test ./...
+	// Retrying the claim until the whole run binds keeps the range ours
+	// from here on.
+	var port int
+	for attempt := 0; ; attempt++ {
+		if attempt >= 20 {
+			t.Fatal("could not claim a free three-port run")
+		}
+		probe, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := probe.Addr().(*net.TCPAddr).Port
+		ok := true
+		for _, q := range []int{p + 1, p + 2} {
+			ln, err := net.Listen("tcp", fmt.Sprintf(":%d", q))
+			if err != nil {
+				ok = false
+				break
+			}
+			ln.Close()
+		}
+		if !ok {
+			probe.Close()
+			continue
+		}
+		t.Cleanup(func() { probe.Close() }) // held live: the bound-holder stand-in
+		port = p
+		break
 	}
-	port := probe.Addr().(*net.TCPAddr).Port
-	probe.Close()
 	p := NewPortPool(port, port+2)
 
 	bind := func(port int) {
@@ -113,8 +140,8 @@ func TestPortPoolBindProbe(t *testing.T) {
 		t.Cleanup(func() { ln.Close() })
 	}
 
-	// A bound frontier port is skipped, not handed out.
-	bind(port)
+	// A bound frontier port is skipped, not handed out. The claimed
+	// probe listener above is the live holder for `port`.
 	p.Release(port) // bound: must not enter the queue
 	if got, err := p.Next(); err != nil || got != port+1 {
 		t.Fatalf("bound frontier port: got %d, %v (want %d)", got, err, port+1)

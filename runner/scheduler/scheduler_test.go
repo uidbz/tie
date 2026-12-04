@@ -315,7 +315,14 @@ func TestHandlerSerialization(t *testing.T) {
 	first := env.submit("CPUv1", "same:handler")
 	second := env.submit("CPUv1", "same:handler")
 
-	waitUntil(t, "first running", func() bool { return len(env.m.RunningJobs()) == 1 })
+	waitUntil(t, "first running", func() bool {
+		for _, j := range env.m.RunningJobs() {
+			if j.JobID == first.JobID {
+				return true
+			}
+		}
+		return false
+	})
 	if s := env.m.Snapshot(); s.QueueLength != 1 {
 		t.Fatalf("second job with same handler must queue: %+v", s)
 	}
@@ -335,9 +342,14 @@ func TestHandlerSerialization(t *testing.T) {
 	if fin.JobID != second.JobID {
 		t.Fatalf("second finished %q, want %q", fin.JobID, second.JobID)
 	}
-	if s := env.m.Snapshot(); s.Running != 0 || s.QueueLength != 0 {
-		t.Errorf("after both done: %+v", s)
-	}
+	// OnFinished fires before runJob releases the finished job's running
+	// slot (see TestScanAndFitSkipsUnfitJobs), so an immediate snapshot
+	// can still show the just-finished job running. Wait for the release
+	// instead of racing it.
+	waitUntil(t, "everything released", func() bool {
+		s := env.m.Snapshot()
+		return s.Running == 0 && s.QueueLength == 0
+	})
 }
 
 func TestCancelQueuedJob(t *testing.T) {

@@ -272,7 +272,9 @@ func (d *Docker) Run(ctx context.Context, job *api.JobStatus, opts RunOptions) E
 			d.Protocol.Apply(job, scanner.Text(), opts.Hooks)
 		}
 	}()
+	stderrDone := make(chan struct{})
 	go func() {
+		defer close(stderrDone)
 		scanner := bufio.NewScanner(stderr)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 		for scanner.Scan() {
@@ -280,8 +282,17 @@ func (d *Docker) Run(ctx context.Context, job *api.JobStatus, opts RunOptions) E
 		}
 	}()
 
-	// Inspect the container's exit code and OOM flag before --rm removes
-	// it; the container record still exists briefly after Wait returns.
+	// Drain both pipes BEFORE Wait: Wait closes the StdoutPipe/StderrPipe
+	// read ends once the process exits, and a scanner still mid-read then
+	// fails with "file already closed" — silently dropping the container's
+	// last lines. Those last lines are exactly where a well-behaved image
+	// puts its SetResult marker, so calling Wait first loses the job's
+	// result under load (seen with -race as an empty OutputHash). The
+	// scanners hit EOF as soon as the process is gone, so this cannot
+	// deadlock on an exited command; for a stuck command ctx (via
+	// CommandContext) is what unblocks them, as before.
+	<-stdoutDone
+	<-stderrDone
 	waitErr := cmd.Wait()
 	close(sampleDone)
 	info := d.inspectExit(containerName)
@@ -298,9 +309,6 @@ func (d *Docker) Run(ctx context.Context, job *api.JobStatus, opts RunOptions) E
 		}
 		slog.Error("Container command wait failed", "handler", job.Handler, "error", waitErr, "exit_code", info.ExitCode, "oom_killed", info.OOMKilled)
 	}
-	// Ensure stdout (which parses SetResult/PercentDone) is fully drained
-	// before the caller finalizes and persists the terminal state.
-	<-stdoutDone
 	return info
 }
 
