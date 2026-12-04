@@ -1,6 +1,6 @@
 # ADR 0002: Resumable uploads for large blobs
 
-- Status: Proposed
+- Status: Deferred (tus-offset resume; revisit alongside filehost replication work)
 - Issue: #160
 
 ## Context
