@@ -6,6 +6,8 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-04
+
 ### Added
 
 - **`tie sync-blobs`: one-shot blob replication between two filehosts
@@ -26,6 +28,25 @@ to follow semantic versioning.
 - **`io/fhclient` gained `Client.Retention`** (the `GET /retention/{hash}`
   answer) and `io/synclib` carries the replication diff/push loop; both are
   what `tie sync-blobs` runs on.
+
+### Fixed
+
+- **Cancel during container launch could miss the launch entirely.** The
+  launch context's cancel was registered only after admission completed
+  (store write, OnStart, log sink), so a cancel landing in that window found
+  a running job with no cancel reachable: `Cancel` returned "no such
+  container" while the container kept coming up. The cancel is now
+  registered in `tryAdmitLocked` under the same lock that publishes the
+  running entry, and dropped with it — `Cancel` always finds both maps or
+  neither.
+- **`SetResult` markers (and job results) lost under load.** `Cmd.Wait()`
+  closes the stdout/stderr pipe read ends when the process exits, racing the
+  scanner goroutines mid-read; the container's final lines — exactly where
+  images emit `SetResult` — were dropped silently. Both scanners are now
+  drained before `Wait`.
+- Deterministic port claiming and finish-marker synchronization in the
+  `runner/service` and `runner/scheduler` tests; these were the flaky CI
+  reds on untouched packages.
 
 ## [0.11.3] - 2026-11-30
 
