@@ -119,9 +119,11 @@ func New(cfg Config) *Manager {
 
 func (m *Manager) extDir(name string) string { return m.cfg.ExtDir + "/" + name }
 
-// imageRef resolves the image reference for a deployed name.
+// imageRef resolves the image reference for a deployed name. The sentinel
+// registry "local" (single-host operation, no remote push) keeps the bare
+// name, matching what the deployer built.
 func (m *Manager) imageRef(name string) string {
-	if m.cfg.Registry == "" {
+	if m.cfg.Registry == "" || m.cfg.Registry == "local" {
 		return name
 	}
 	return strings.TrimSuffix(m.cfg.Registry, "/") + "/" + name
@@ -274,9 +276,15 @@ func (m *Manager) StartService(service string) (string, error) {
 		"run",
 		"-d",
 		"--name", containerName,
-		"--pull", "always",
-		"--mount", "type=bind,src=" + m.extDir(containerName) + ",dst=/ext",
 	}
+	// The sentinel registry "local" means the image was built on this host
+	// and lives in the local store: a pull would fail and abort the run.
+	if m.cfg.Registry != "local" {
+		args = append(args, "--pull", "always")
+	}
+	args = append(args,
+		"--mount", "type=bind,src="+m.extDir(containerName)+",dst=/ext",
+	)
 	if mounts, err := executor.SymlinkTargets(m.extDir(containerName)); err == nil {
 		for _, x := range mounts {
 			args = append(args, "--mount", "type=bind,src="+x+",dst="+x)

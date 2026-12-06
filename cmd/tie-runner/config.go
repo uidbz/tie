@@ -34,8 +34,12 @@ type ServerConfig struct {
 	// Store selects the named filehost store job containers upload their
 	// results to (the Tie-Store header). Empty targets the filehost's
 	// default store.
-	Store          string
+	Store string
+	// DockerRegistry is the image tag prefix. The sentinel "local" means
+	// single-host operation: images live by their bare name in the local
+	// docker store — no push, no pull.
 	DockerRegistry string
+	// Capabilities advertised to the fleet ("CPUv1", ...).
 	Capabilities   []string
 	Backends       []string
 	BuildArgs      map[string]string
