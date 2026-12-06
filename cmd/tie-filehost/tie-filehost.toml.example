@@ -62,6 +62,13 @@ CacheSizeGB = 1.0
 #
 # AnonymousAccess = "read"
 
+# Request-level ceilings, important when the filehost is reachable beyond a
+# trusted network. MaxConcurrentRequests caps simultaneous requests (overflow
+# gets 503); MaxRequestBytesMB caps one request body. Both default to 64 and
+# 8192 respectively; set them explicitly to tighten or loosen.
+MaxConcurrentRequests = 64
+MaxRequestBytesMB = 8192
+
 # ---------------------------------------------------------------------------
 # Table sections — must stay at the bottom (see TOML note at the top).
 

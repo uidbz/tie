@@ -87,6 +87,45 @@ type FilehostConfig struct {
 	// "read" (anonymous downloads, uploads require a write user), or "none"
 	// (every request requires auth).
 	AnonymousAccess string
+	// MaxConcurrentRequests caps how many requests are served at once; 0 uses
+	// the default (defaultMaxConcurrentRequests). Overflow answers 503. Bounds
+	// the file descriptors and goroutines one client can hold open.
+	MaxConcurrentRequests int
+	// MaxRequestBytesMB caps a single request body in megabytes. Uploads are
+	// legitimately large, so the default is generous (defaultMaxRequestBytesMB);
+	// the point is that an internet-exposed server never accepts an unbounded
+	// body. 0 selects the default.
+	MaxRequestBytesMB int
+}
+
+// The request-level ceilings an internet-exposed filehost runs with. Uploads
+// stream straight to disk, so the body cap is about bounding a hostile client,
+// not about any legitimate workflow's size.
+const (
+	defaultMaxConcurrentRequests = 64
+	defaultMaxRequestBytesMB     = 8192
+)
+
+// limitMiddleware bounds concurrency with a counting semaphore and caps each
+// request body with http.MaxBytesReader, mirroring the triplestore's
+// webservice guards. A body over the cap is cut off mid-stream: the handler
+// sees a read error and stores nothing, because putBlob verifies the hash
+// before committing.
+func limitMiddleware(next http.Handler, maxConcurrent int, maxBodyBytes int64) http.Handler {
+	sem := make(chan struct{}, maxConcurrent)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		default:
+			http.Error(w, "Server busy", http.StatusServiceUnavailable)
+			return
+		}
+		if maxBodyBytes > 0 {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func defaultConfig() FilehostConfig {
@@ -96,6 +135,9 @@ func defaultConfig() FilehostConfig {
 		ReapInterval:    "1h",
 		CacheSizeGB:     1,
 		AnonymousAccess: "write",
+
+		MaxConcurrentRequests: defaultMaxConcurrentRequests,
+		MaxRequestBytesMB:     defaultMaxRequestBytesMB,
 	}
 }
 
@@ -430,9 +472,19 @@ set CertFile/KeyFile to serve HTTPS directly.
 	router := http.NewServeMux()
 	srv.routes(router, authStore)
 
+	maxConcurrent := cfg.MaxConcurrentRequests
+	if maxConcurrent <= 0 {
+		maxConcurrent = defaultMaxConcurrentRequests
+	}
+	maxBodyBytes := int64(cfg.MaxRequestBytesMB) * 1024 * 1024
+	if maxBodyBytes <= 0 {
+		maxBodyBytes = int64(defaultMaxRequestBytesMB) * 1024 * 1024
+	}
+	handler := limitMiddleware(router, maxConcurrent, maxBodyBytes)
+
 	startReaper(reapInterval, cfg.ReapDryRun, srv)
 
-	if err := serve(router, cfg); err != nil {
+	if err := serve(handler, cfg); err != nil {
 		slog.Error("server error", "err", err)
 		os.Exit(1)
 	}
