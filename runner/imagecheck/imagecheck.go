@@ -31,8 +31,8 @@ func checkWith(client *http.Client, registry, handler string) error {
 	if handler == "" {
 		return nil // request validation already rejects empty handlers upstream
 	}
-	if registry == "" {
-		return nil
+	if registry == "" || registry == "local" {
+		return nil // no remote registry to consult; the local store is the source
 	}
 	base := registry
 	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {

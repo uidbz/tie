@@ -41,7 +41,9 @@ func (b *Builder) tag(name string) string {
 	if b.Registry != nil {
 		reg = b.Registry()
 	}
-	if reg == "" {
+	// "local" is the single-host sentinel: images live by their bare name
+	// in the local docker store (see Push).
+	if reg == "" || reg == "local" {
 		return name
 	}
 	return reg + "/" + name
@@ -92,8 +94,15 @@ func (b *Builder) Build(name, path string, noCache, debug bool) (string, error) 
 	return string(out), nil
 }
 
-// Push publishes the built tag to the registry.
+// Push publishes the built tag to the registry. The sentinel registry
+// "local" means single-host operation: Build tagged the image by its bare
+// name and every consumer (services, jobs) pulls it from the local image
+// store, so there is nothing to publish and the push is skipped.
 func (b *Builder) Push(name string) (string, error) {
+	if b.Registry != nil && b.Registry() == "local" {
+		slog.Info("Registry is 'local': skipping image push", "name", name)
+		return "Registry is 'local': image kept in the local store, push skipped.", nil
+	}
 	tag := b.tag(name)
 	slog.Info("Pushing Docker image", "name", name, "tag", tag)
 	out, err := exec.Command(b.bin(), "push", tag).CombinedOutput()

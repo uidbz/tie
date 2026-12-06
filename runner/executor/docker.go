@@ -68,9 +68,10 @@ func ContainerName(handler string) string {
 	return safe
 }
 
-// imageRef resolves the image reference for a handler.
+// imageRef resolves the image reference for a handler. The sentinel
+// registry "local" (single-host operation) keeps the bare name.
 func (d *Docker) imageRef(handler string) string {
-	if d.Registry == "" {
+	if d.Registry == "" || d.Registry == "local" {
 		return handler
 	}
 	return strings.TrimSuffix(d.Registry, "/") + "/" + handler
@@ -94,7 +95,7 @@ func (d *Docker) runArgs(job *api.JobStatus, spec Spec, containerName, settingsP
 	if settingsPath != "" {
 		args = append(args, "-v", settingsPath+":/settings.json")
 	}
-	if job.IsProd {
+	if job.IsProd && d.Registry != "local" {
 		args = append(args, "--pull", "always")
 	}
 	// Resource limits come from the job type's spec (sizing is job-type driven).
