@@ -108,9 +108,10 @@ const (
 
 // limitMiddleware bounds concurrency with a counting semaphore and caps each
 // request body with http.MaxBytesReader, mirroring the triplestore's
-// webservice guards. A body over the cap is cut off mid-stream: the handler
-// sees a read error and stores nothing, because putBlob verifies the hash
-// before committing.
+// webservice guards. A declared body (Content-Length) over the cap is refused
+// before a single byte is read; a chunked body that grows past it is cut off
+// mid-stream, and the handler stores nothing because putBlob verifies the hash
+// before committing. Both paths answer 413 (see isBodyTooLarge).
 func limitMiddleware(next http.Handler, maxConcurrent int, maxBodyBytes int64) http.Handler {
 	sem := make(chan struct{}, maxConcurrent)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,10 +123,25 @@ func limitMiddleware(next http.Handler, maxConcurrent int, maxBodyBytes int64) h
 			return
 		}
 		if maxBodyBytes > 0 {
+			if r.ContentLength > maxBodyBytes {
+				http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// isBodyTooLarge recognises the error http.MaxBytesReader returns when a body
+// outgrows its cap. It is a distinct type, not a sentinel (net/http dropped
+// ErrBodyTooLarge), so errors.As is the only way to see it; putBlob passes the
+// read error through unwrapped, but As survives wrapping anyway. Without this,
+// an over-cap upload falls into the generic store-failure branch and answers
+// 500, which tells the client nothing about what it did wrong.
+func isBodyTooLarge(err error) bool {
+	var tooLarge *http.MaxBytesError
+	return errors.As(err, &tooLarge)
 }
 
 func defaultConfig() FilehostConfig {
@@ -223,6 +239,10 @@ func (s *server) uploadHandler(w http.ResponseWriter, r *http.Request, h string)
 	case errors.Is(err, errChecksumMismatch):
 		slog.Warn("checksum mismatch; nothing stored", "expected", h)
 		http.Error(w, "Checksum mismatch", http.StatusUnprocessableEntity)
+		return
+	case isBodyTooLarge(err):
+		slog.Warn("request over the body cap; nothing stored", "store", st.name, "err", err)
+		http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
 		return
 	case err != nil:
 		slog.Error("storing blob", "store", st.name, "err", err)
