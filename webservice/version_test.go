@@ -75,6 +75,42 @@ func TestHandleVersionGatedByAuth(t *testing.T) {
 	}
 }
 
+// TestHandleVersionWithAnonymousReadButAccounts: the scenario a public
+// filehost actually runs — anonymous read so the runner can download
+// projects, plus real accounts. The blobs are open; the build string is not.
+func TestHandleVersionWithAnonymousReadButAccounts(t *testing.T) {
+	store, err := auth.BuildStore([]auth.UserConfig{
+		{Username: "tie", Password: "secret", Role: "write"},
+	}, "read", auth.RoleWrite)
+	if err != nil {
+		t.Fatalf("BuildStore: %v", err)
+	}
+	ws := NewWebservice(WebserviceConfig{Auth: store})
+	ws.HandleVersion("tie-filehost")
+	srv := httptest.NewServer(ws.mux)
+	t.Cleanup(srv.Close)
+
+	resp, err := http.Get(srv.URL + "/-/version")
+	if err != nil {
+		t.Fatalf("GET /-/version: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("anonymous GET /-/version on an account-backed store = %s, want 401", resp.Status)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/-/version", nil)
+	req.SetBasicAuth("tie", "secret")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("authenticated GET /-/version: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("authenticated GET /-/version = %s, want 200", resp.Status)
+	}
+}
+
 // TestVersionRouteIsNotTheRPCPath: the triplestore serves POST /{request} for
 // the protocol; the GET must not shadow or be shadowed by it.
 func TestVersionRouteIsNotTheRPCPath(t *testing.T) {

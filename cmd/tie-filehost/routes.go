@@ -57,7 +57,10 @@ func (s *server) routes(mux *http.ServeMux, store *auth.Store) {
 	// Under /-/ so it cannot collide with the single-segment /{hash} routes
 	// (a GET pattern also serves HEAD, which the mux would flag against
 	// "HEAD /{hash}").
-	mux.HandleFunc("GET /-/version", store.Require(auth.AccessRead, s.versionHandler))
+	// Credentials, not the read role: a filehost configured for anonymous
+	// read serves blobs to unauthenticated clients, but its build string is
+	// the operator's, not part of what that openness buys.
+	mux.HandleFunc("GET /-/version", store.RequireAuthenticated(s.versionHandler))
 	// Replication primitives (#159): read-only, so read access suffices.
 	mux.HandleFunc("GET /-/keys/{store}", store.Require(auth.AccessRead, s.keysHandler))
 	// The default store spelled the way /-/has spells it — no store name.
