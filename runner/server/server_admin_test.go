@@ -635,4 +635,19 @@ func TestDeployEndpoints(t *testing.T) {
 		len(img.ServiceExtraPorts) != 1 || img.ServiceExtraPorts[0] != 2222 {
 		t.Errorf("re-deploy must preserve operator settings: %+v %+v", resp, img)
 	}
+
+	// An operator port pin on a webservice (the reverse proxy addresses
+	// it) survives a re-deploy too: dropping it to 0 would move the
+	// service to a pool port and break the proxy rule.
+	rec = h.do(http.MethodPost, "/api/deploymanager",
+		`{"Command":"prod","Name":"web:v1","Owner":"me","ProjectHash":"`+projAddr+`","JobType":"WebserviceV1","ServiceInternalPort":80}`, "", "")
+	json.Unmarshal(rec.Body.Bytes(), &resp)
+	h.images.Upsert(images.Image{Name: "web:v1", Owner: "me", DeployKey: resp.DeployKey,
+		IsService: true, ServiceInternalPort: 80, ServiceExternalPort: 3001})
+	rec = h.do(http.MethodPost, "/api/deploymanager",
+		`{"Command":"prod","Name":"web:v1","Owner":"me","ProjectHash":"`+projAddr+`","JobType":"WebserviceV1","ServiceInternalPort":80,"DeployKey":"`+resp.DeployKey+`"}`, "", "")
+	json.Unmarshal(rec.Body.Bytes(), &resp)
+	if img, ok := h.images.Get("web:v1"); !ok || img.ServiceExternalPort != 3001 {
+		t.Errorf("webservice re-deploy dropped the operator port pin: %+v %+v", resp, img)
+	}
 }
