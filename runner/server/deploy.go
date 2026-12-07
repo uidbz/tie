@@ -137,6 +137,15 @@ func (s *Server) deployHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		// A webservices' host port is normally dynamic, but an operator
+		// may pin one in the runner config (a reverse proxy points at it).
+		// The pin is this runner's setting, not the project's, so a
+		// re-deploy must keep it: dropping it to 0 moves the service to a
+		// pool port and breaks the proxy rule that addressed it.
+		if req.JobType == executor.WEBSERVICE && found && existing.ServiceExternalPort > 0 {
+			image.ServiceExternalPort = existing.ServiceExternalPort
+		}
+
 		// ServiceProxyRewrite and ServiceMemoryMB are operator settings,
 		// not something the deploying project owns, so a re-deploy must
 		// not reset them back to fleet defaults (or no cap).

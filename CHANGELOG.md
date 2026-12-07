@@ -6,6 +6,16 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Runner: a webservice keeps its operator port pin across a re-deploy.**
+  `ServiceExternalPort` is normally dynamic for `WebserviceV1`, but an
+  operator can pin one in the runner config so the reverse proxy has a
+  stable upstream. A re-deploy rebuilt the entry from the request and
+  dropped the pin to 0, moving the service to a pool port and breaking the
+  proxy rule that addressed it. The pin now survives, like the other
+  operator settings.
+
 ### Added
 
 - **Runner: `ServiceExtraPorts` publishes a service's additional container
