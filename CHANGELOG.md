@@ -6,6 +6,19 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **Runner: `ServiceExtraPorts` publishes a service's additional container
+  ports 1:1.** `ServiceExternalPort` is one port, which is not enough for a
+  service that speaks several protocols — gogs answers HTTP on its internal
+  port and git-over-SSH on 2222, and the second one had no way out of the
+  container. The operator lists the extra ports in the runner's own config
+  (`ServiceExtraPorts = [2222]`); each becomes a `-p N:N` mapping, is
+  reserved from the dynamic pool at restore and start, and is kept across
+  stop/start cycles like any other pin. They are operator settings: a
+  re-deploy preserves them, and fleet replication drops them, because host
+  ports belong to the host running the service.
+
 ## [0.12.0] - 2026-12-04
 
 ### Added

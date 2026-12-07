@@ -146,6 +146,10 @@ func (s *Server) deployHandler(w http.ResponseWriter, r *http.Request) {
 		if found && existing.ServiceMemoryMB > 0 {
 			image.ServiceMemoryMB = existing.ServiceMemoryMB
 		}
+		// Same for the extra host ports: they are this runner's port plan.
+		if found && len(existing.ServiceExtraPorts) > 0 {
+			image.ServiceExtraPorts = existing.ServiceExtraPorts
+		}
 
 		s.d.Images.Upsert(image)
 
