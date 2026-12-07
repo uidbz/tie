@@ -163,12 +163,14 @@ func NewWebservice(config WebserviceConfig) *Webservice {
 	return ws
 }
 
-// HandleVersion registers GET /-/version: the running build as JSON, at the
-// same access level as the Version RPC request. The RPC answer is only
-// reachable by a client that speaks the envelope and authenticates, so before
-// this an operator could identify a live filehost with curl and not a live
-// triplestore — the question that matters when checking whether the fix that
-// just landed is the one this box is running.
+// HandleVersion registers GET /-/version: the running build as JSON, for a
+// client that authenticates. The RPC answer is only reachable by a client
+// that speaks the envelope and authenticates, so before this an operator
+// could identify a live filehost with curl and not a live triplestore — the
+// question that matters when checking whether the fix that just landed is
+// the one this box is running. It asks for credentials rather than the read
+// role: a filehost that grants anonymous read (its blobs are open to the
+// runner) would otherwise publish its build string to the internet too.
 func (ws *Webservice) HandleVersion(serverName string) {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -177,7 +179,7 @@ func (ws *Webservice) HandleVersion(serverName string) {
 		}
 	}
 	if ws.Config.Auth != nil {
-		h = ws.Config.Auth.Require(auth.AccessRead, h)
+		h = ws.Config.Auth.RequireAuthenticated(h)
 	}
 	ws.mux.HandleFunc("GET /-/version", h)
 }

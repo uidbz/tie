@@ -24,10 +24,9 @@ func (tc *TieClient) ServerVersion() (version.Info, error) {
 
 // TripleStoreVersion asks a triplestore which build it is running, over the
 // same GET /-/version the filehost answers. Unlike ServerVersion it needs no
-// authenticated RPC round trip, so it works as a health probe from a browser or
-// a monitoring check. An empty URL selects the client's own triplestore when
-// called as a method-style helper on a scoped client is not needed: pass the
-// address you want checked.
+// authenticated RPC round trip, but a server with accounts expects credentials
+// on the endpoint itself: the browser-probe trick only works on an open
+// instance. Pass the address you want checked.
 func TripleStoreVersion(url string) (version.Info, error) {
 	resp, err := http.Get(strings.TrimRight(url, "/") + "/-/version")
 	if err != nil {

@@ -163,6 +163,27 @@ func (s *Store) resolve(r *http.Request) (role Role, authed bool) {
 	return s.anon, false
 }
 
+// RequireAuthenticated wraps h so that only a request carrying credentials
+// for a configured account runs it. Require cannot say this: a store that
+// grants the anonymous role read, so that anyone may fetch blobs, answers h
+// to anyone too. An instance with no accounts that does grant an anonymous
+// role is open by configuration — nothing can authenticate there, so the
+// gate would only lock out the operator, and it passes through.
+func (s *Store) RequireAuthenticated(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if len(s.users) == 0 && s.anon != RoleNone {
+			h(w, r)
+			return
+		}
+		if _, authed := s.resolve(r); !authed {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Restricted"`)
+			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+			return
+		}
+		h(w, r)
+	}
+}
+
 // Resolve returns the role a request is authorized as (see resolve).
 func (s *Store) Resolve(r *http.Request) Role {
 	role, _ := s.resolve(r)

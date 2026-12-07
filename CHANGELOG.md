@@ -6,6 +6,18 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- **`GET /-/version` asks for credentials, not just the read role.** Both
+  servers gated the endpoint at `AccessRead`, which is consistent until a
+  filehost is configured with `AnonymousAccess = "read"` — then the read
+  policy is open to the whole internet (as it must be, for a runner that
+  downloads projects without credentials), and the build string went public
+  with it. `auth.Store.RequireAuthenticated` now guards the endpoint: valid
+  credentials for a configured account, or no gate at all on an instance with
+  no accounts (an open local server stays probeable). `triplestore` is
+  unchanged in behaviour; `filehost.uid.bz` now answers 401 like its sibling.
+
 ### Fixed
 
 - **Runner: a webservice keeps its operator port pin across a re-deploy.**

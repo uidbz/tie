@@ -2,6 +2,7 @@ package auth
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -151,6 +152,46 @@ func TestStoreAnonFloor(t *testing.T) {
 	}, RoleWrite) // anonymous may write
 	if got := store.Resolve(newReq(t, "reader", "rpass", true)); got != RoleWrite {
 		t.Errorf("authenticated reader with anon=write: Resolve = %d, want RoleWrite (floor)", got)
+	}
+}
+
+// RequireAuthenticated is the gate for endpoints that report the server's own
+// internals: the anonymous role, however generous, is not enough — but a
+// server with no accounts at all stays reachable, or the gate would lock out
+// an open local instance entirely.
+func TestRequireAuthenticated(t *testing.T) {
+	ok := 0
+	h := func(w http.ResponseWriter, r *http.Request) {
+		ok++
+		w.WriteHeader(http.StatusOK)
+	}
+
+	open := NewStore(map[string]User{"reader": {Password: "rpass", Role: RoleRead}}, RoleRead)
+	rec := httptest.NewRecorder()
+	open.RequireAuthenticated(h)(rec, newReq(t, "", "", false))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("anon against an account-backed store = %d, want 401", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	open.RequireAuthenticated(h)(rec, newReq(t, "reader", "rpass", true))
+	if rec.Code != http.StatusOK || ok != 1 {
+		t.Errorf("authenticated reader = %d (handler ran %d times), want 200", rec.Code, ok)
+	}
+
+	noAccounts := NewStore(nil, RoleWrite)
+	rec = httptest.NewRecorder()
+	noAccounts.RequireAuthenticated(h)(rec, newReq(t, "", "", false))
+	if rec.Code != http.StatusOK || ok != 2 {
+		t.Errorf("anon against a store with no accounts = %d (handler ran %d times), want 200", rec.Code, ok)
+	}
+
+	// No accounts and no anonymous role is a closed server, not an open one:
+	// the endpoint stays shut.
+	closed := NewStore(nil, RoleNone)
+	rec = httptest.NewRecorder()
+	closed.RequireAuthenticated(h)(rec, newReq(t, "", "", false))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("anon against a closed store = %d, want 401", rec.Code)
 	}
 }
 
