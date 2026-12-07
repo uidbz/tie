@@ -12,6 +12,7 @@ package images
 import (
 	"crypto/rand"
 	"math/big"
+	"reflect"
 	"sync"
 
 	"github.com/uidbz/tie/runner/api"
@@ -30,7 +31,15 @@ type Image struct {
 	// ServiceExternalPort is the stable host port for a raw-TCP service.
 	// It is runner-assigned once at deploy and persists across restarts.
 	// 0 means dynamic (HTTP webservice, reached via the reverse proxy).
-	ServiceExternalPort      int
+	ServiceExternalPort int
+	// ServiceExtraPorts publishes additional container ports on the host,
+	// 1:1 (host port = container port, because the service itself picks
+	// them). One ServiceExternalPort is not enough for a service that
+	// speaks several protocols: gogs serves HTTP on ServiceInternalPort
+	// and git-over-SSH on 2222. Operator-set in the runner's config,
+	// preserved across redeploys, and never replicated: host ports belong
+	// to the host running the service.
+	ServiceExtraPorts        []int
 	ServiceAutostart         bool
 	ServiceStartOnAccess     bool
 	ServiceInactivityTimeout int
@@ -107,7 +116,7 @@ func (r *Registry) Upsert(image Image) bool {
 	defer r.mu.Unlock()
 	for i, x := range r.images {
 		if x.Name == image.Name {
-			if image == x {
+			if reflect.DeepEqual(image, x) {
 				return true // no change; not an error
 			}
 			r.images[i] = image

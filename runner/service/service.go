@@ -266,6 +266,13 @@ func (m *Manager) StartService(service string) (string, error) {
 			return "", err
 		}
 	}
+	for _, p := range img.ServiceExtraPorts {
+		if p > 0 {
+			// Reserve before the run: the dynamic pool must not hand an
+			// extra port to another service while this one wants it.
+			m.cfg.Ports.Reserve(p)
+		}
+	}
 	internalPort := fmt.Sprint(img.ServiceInternalPort)
 
 	if err := os.MkdirAll(m.extDir(containerName), 0o755); err != nil {
@@ -297,10 +304,17 @@ func (m *Manager) StartService(service string) (string, error) {
 		mem := fmt.Sprintf("%dm", img.ServiceMemoryMB)
 		args = append(args, "--memory="+mem, "--memory-swap="+mem)
 	}
-	args = append(args,
-		"-p", fmt.Sprintf("%d:%s", externalPort, internalPort),
-		m.imageRef(service),
-	)
+	args = append(args, "-p", fmt.Sprintf("%d:%s", externalPort, internalPort))
+	// Extra protocols ride on their own 1:1 mapping: the service picks
+	// those container ports (gogs: SSH on 2222), so the host copies them.
+	// They are pins like ServiceExternalPort, so they are reserved rather
+	// than taken from the dynamic pool, and never handed back on stop.
+	for _, p := range img.ServiceExtraPorts {
+		if p > 0 {
+			args = append(args, "-p", fmt.Sprintf("%d:%d", p, p))
+		}
+	}
+	args = append(args, m.imageRef(service))
 
 	slog.Info("Starting service container",
 		"service", containerName,
@@ -370,6 +384,11 @@ func (m *Manager) Restore() {
 	for _, img := range m.cfg.Images.List() {
 		if img.ServiceExternalPort > 0 {
 			m.cfg.Ports.Reserve(img.ServiceExternalPort)
+		}
+		for _, p := range img.ServiceExtraPorts {
+			if p > 0 {
+				m.cfg.Ports.Reserve(p)
+			}
 		}
 	}
 	for _, img := range m.cfg.Images.List() {

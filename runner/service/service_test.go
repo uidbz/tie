@@ -226,6 +226,36 @@ func TestStartServiceMemoryCap(t *testing.T) {
 	}
 }
 
+// TestStartServiceExtraPorts: a service that speaks more than one
+// protocol (gogs: HTTP + git-over-SSH) publishes its extra container
+// ports 1:1, and those pins stay out of the dynamic pool.
+func TestStartServiceExtraPorts(t *testing.T) {
+	m, argsLog := testManager(t, images.Image{
+		Name: "gogs", IsService: true, ServiceInternalPort: 3000,
+		ServiceExternalPort: 3000, ServiceExtraPorts: []int{2222},
+	})
+	if _, err := m.StartService("gogs"); err != nil {
+		t.Fatal(err)
+	}
+	got := calls(t, argsLog)
+	if !strings.Contains(got, "-p\n3000:3000\n-p\n2222:2222\n") {
+		t.Errorf("extra port mapping missing:\n%s", got)
+	}
+	// Both pins are held across stop/start, so the pool never hands them out.
+	if _, err := m.StopTask("gogs"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		port, err := m.cfg.Ports.Next()
+		if err != nil {
+			break
+		}
+		if port == 2222 || port == 3000 {
+			t.Errorf("pool handed out a pinned port: %d", port)
+		}
+	}
+}
+
 // TestRestoreAdoptsRunningContainers: docker run -d containers outlive
 // the runner process, so boot must re-register the running container
 // (published port restored, port reserved from the dynamic pool)

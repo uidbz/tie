@@ -94,6 +94,7 @@ func (s *Server) replicateImageHandler(w http.ResponseWriter, r *http.Request) {
 		img.ServiceStartOnAccess = false
 		img.ServiceInactivityTimeout = 0
 		img.ServiceMemoryMB = 0
+		img.ServiceExtraPorts = nil
 		if !s.d.Images.Upsert(img) {
 			http.Error(w, "failed to upsert image entry", http.StatusInternalServerError)
 			return
