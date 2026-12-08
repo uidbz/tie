@@ -306,7 +306,7 @@ func (m *Manager) StartService(service string) (string, error) {
 	}
 	args = append(args, "-p", fmt.Sprintf("%d:%s", externalPort, internalPort))
 	// Extra protocols ride on their own 1:1 mapping: the service picks
-	// those container ports (gogs: SSH on 2222), so the host copies them.
+	// those container ports (a git forge: SSH on 2222), so the host copies them.
 	// They are pins like ServiceExternalPort, so they are reserved rather
 	// than taken from the dynamic pool, and never handed back on stop.
 	for _, p := range img.ServiceExtraPorts {

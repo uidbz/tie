@@ -384,7 +384,7 @@ func TestLocationHeaderRewrite(t *testing.T) {
 	}
 }
 
-// A service that has been told its own external mount (gogs' EXTERNAL_URL, a
+// A service that has been told its own external mount (a git forge's `EXTERNAL_URL`, a
 // Hugo site built with a baseURL under /service/{name}) emits paths that
 // already carry the prefix. Re-prefixing them strands the client on
 // /service/{name}/service/{name}/… — a login ends on a 404 page even though the
@@ -393,7 +393,7 @@ func TestLocationHeaderIsIdempotentForMountAwareBackend(t *testing.T) {
 	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/":
-			http.Redirect(w, r, "/service/gogs/user/login", http.StatusFound)
+			http.Redirect(w, r, "/service/forge/user/login", http.StatusFound)
 		default:
 			t.Errorf("unexpected backend path %q", r.URL.Path)
 		}
@@ -408,13 +408,13 @@ func TestLocationHeaderIsIdempotentForMountAwareBackend(t *testing.T) {
 
 	h := New(Config{ExternalPort: func(string) (int, bool) { return port, true }})
 	rec := httptest.NewRecorder()
-	h.ServeService(rec, httptest.NewRequest(http.MethodGet, "/service/gogs/", nil), "gogs")
+	h.ServeService(rec, httptest.NewRequest(http.MethodGet, "/service/forge/", nil), "forge")
 
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status = %d, want 302", rec.Code)
 	}
-	if loc := rec.Header().Get("Location"); loc != "http://example.com/service/gogs/user/login" {
-		t.Errorf("Location = %q, want http://example.com/service/gogs/user/login", loc)
+	if loc := rec.Header().Get("Location"); loc != "http://example.com/service/forge/user/login" {
+		t.Errorf("Location = %q, want http://example.com/service/forge/user/login", loc)
 	}
 }
 
@@ -422,7 +422,7 @@ func TestLocationHeaderIsIdempotentForMountAwareBackend(t *testing.T) {
 // that hostname serves the service at its root.
 func TestLocationHeaderCleanURLsStripsBackendPrefix(t *testing.T) {
 	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/service/gogs/johan/repo", http.StatusFound)
+		http.Redirect(w, r, "/service/forge/johan/repo", http.StatusFound)
 	})
 	srv := httptest.NewServer(backend)
 	defer srv.Close()
@@ -433,10 +433,10 @@ func TestLocationHeaderCleanURLsStripsBackendPrefix(t *testing.T) {
 	}
 
 	h := New(Config{ExternalPort: func(string) (int, bool) { return port, true }})
-	req := httptest.NewRequest(http.MethodGet, "/service/gogs/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/service/forge/", nil)
 	req.Header.Set("X-Forwarded-Host", "git.example.com")
 	rec := httptest.NewRecorder()
-	h.ServeService(rec, req, "gogs")
+	h.ServeService(rec, req, "forge")
 
 	if loc := rec.Header().Get("Location"); loc != "http://git.example.com/johan/repo" {
 		t.Errorf("Location = %q, want http://git.example.com/johan/repo", loc)
@@ -447,13 +447,13 @@ func TestLocationHeaderCleanURLsStripsBackendPrefix(t *testing.T) {
 // only at a slash: that is what a mount-aware backend's own attribute looks
 // like once the blanket `="/` rule has run over it.
 func TestRewriteHTMLPathsCollapsesDoubledPrefixAtQuote(t *testing.T) {
-	body := []byte(`<html><head data-suburl="/service/gogs/service/gogs">` +
-		`<a href="/service/gogs/docs/">docs</a></head></html>`)
-	out := string(rewriteHTMLPaths(body, "http://example.com/service/gogs/", "/service/gogs", false, false, false, ""))
-	if strings.Contains(out, "/service/gogs/service/gogs") {
+	body := []byte(`<html><head data-suburl="/service/forge/service/forge">` +
+		`<a href="/service/forge/docs/">docs</a></head></html>`)
+	out := string(rewriteHTMLPaths(body, "http://example.com/service/forge/", "/service/forge", false, false, false, ""))
+	if strings.Contains(out, "/service/forge/service/forge") {
 		t.Errorf("doubled prefix survived the collapse pass: %s", out)
 	}
-	for _, want := range []string{`data-suburl="/service/gogs"`, `href="/service/gogs/docs/"`} {
+	for _, want := range []string{`data-suburl="/service/forge"`, `href="/service/forge/docs/"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s", want, out)
 		}

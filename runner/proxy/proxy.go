@@ -353,7 +353,7 @@ func (h *Handler) buildReverseProxy(r *http.Request, target *url.URL, service st
 			}
 		}
 
-		// A backend that knows its own mount — gogs' EXTERNAL_URL, or a Hugo
+		// A backend that knows its own mount — a git forge's EXTERNAL_URL, or a Hugo
 		// site built with a baseURL under /service/{name} — emits paths that
 		// already carry the prefix. The proxy strips the prefix on the way in
 		// (Rewrite above), so adding it again on the way out strands the

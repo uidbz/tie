@@ -21,8 +21,9 @@ to follow semantic versioning.
 ### Fixed
 
 - **Runner proxy: a service that knows its own mount is not prefixed twice.**
-  A backend configured with its external path — gogs' `EXTERNAL_URL`, a Hugo
-  site built with a `baseURL` under `/service/{name}` — emits redirects and
+  A backend configured with its external path — a git forge's
+  `EXTERNAL_URL`, a Hugo site built with a `baseURL` under
+  `/service/{name}` — emits redirects and
   attributes that already carry the prefix. The proxy strips the prefix on the
   way in and added it again on the way out, so a login on such a service
   landed on `/service/{name}/service/{name}/…`, a 404, even though the session
@@ -42,9 +43,9 @@ to follow semantic versioning.
 
 - **Runner: `ServiceExtraPorts` publishes a service's additional container
   ports 1:1.** `ServiceExternalPort` is one port, which is not enough for a
-  service that speaks several protocols — gogs answers HTTP on its internal
-  port and git-over-SSH on 2222, and the second one had no way out of the
-  container. The operator lists the extra ports in the runner's own config
+  service that speaks several protocols — a git forge answers HTTP on its
+  internal port and git-over-SSH on 2222, and the second one had no way out
+  of the container. The operator lists the extra ports in the runner's own config
   (`ServiceExtraPorts = [2222]`); each becomes a `-p N:N` mapping, is
   reserved from the dynamic pool at restore and start, and is kept across
   stop/start cycles like any other pin. They are operator settings: a
