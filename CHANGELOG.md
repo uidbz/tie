@@ -20,6 +20,16 @@ to follow semantic versioning.
 
 ### Fixed
 
+- **Runner proxy: a service that knows its own mount is not prefixed twice.**
+  A backend configured with its external path — gogs' `EXTERNAL_URL`, a Hugo
+  site built with a `baseURL` under `/service/{name}` — emits redirects and
+  attributes that already carry the prefix. The proxy strips the prefix on the
+  way in and added it again on the way out, so a login on such a service
+  landed on `/service/{name}/service/{name}/…`, a 404, even though the session
+  had been created. `rewriteToExternal` now treats the prefix as idempotent
+  (and strips it in clean-URLs mode, where the hostname carries no prefix), and
+  the body collapse pass no longer requires a trailing slash after the doubled
+  prefix — an attribute like `data-suburl="/service/x"` ends at a quote.
 - **Runner: a webservice keeps its operator port pin across a re-deploy.**
   `ServiceExternalPort` is normally dynamic for `WebserviceV1`, but an
   operator can pin one in the runner config so the reverse proxy has a

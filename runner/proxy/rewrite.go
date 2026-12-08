@@ -180,9 +180,14 @@ func rewriteHTMLPaths(body []byte, baseURL, servicePrefix string, cleanURLs bool
 		}
 
 		// Fix any double-rewrites (stacked rules can nest the prefix more
-		// than once, so collapse until stable).
-		for strings.Contains(bodyStr, servicePrefix+servicePrefix+"/") {
-			bodyStr = strings.ReplaceAll(bodyStr, servicePrefix+servicePrefix+"/", servicePrefix+"/")
+		// than once, so collapse until stable). The pattern does not require
+		// a trailing slash: a mount-aware backend's own reference
+		// `data-suburl="/service/x"` gets prefixed to
+		// `"/service/x/service/x"` and the character after the second prefix
+		// is the closing quote, not a slash, so a slash-anchored rule leaves
+		// the nested path in place and the app builds broken URLs.
+		for strings.Contains(bodyStr, servicePrefix+servicePrefix) {
+			bodyStr = strings.ReplaceAll(bodyStr, servicePrefix+servicePrefix, servicePrefix)
 		}
 	} else {
 		// Clean URLs mode: only strip the site's OWN domain, keep external links intact
