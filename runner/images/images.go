@@ -35,7 +35,7 @@ type Image struct {
 	// ServiceExtraPorts publishes additional container ports on the host,
 	// 1:1 (host port = container port, because the service itself picks
 	// them). One ServiceExternalPort is not enough for a service that
-	// speaks several protocols: gogs serves HTTP on ServiceInternalPort
+	// speaks several protocols: a git forge serves HTTP on ServiceInternalPort
 	// and git-over-SSH on 2222. Operator-set in the runner's config,
 	// preserved across redeploys, and never replicated: host ports belong
 	// to the host running the service.

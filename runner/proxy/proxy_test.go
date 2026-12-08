@@ -383,3 +383,79 @@ func TestLocationHeaderRewrite(t *testing.T) {
 		t.Errorf("Location = %q, want http://example.com/service/tool:latest/login", loc)
 	}
 }
+
+// A service that has been told its own external mount (a git forge's `EXTERNAL_URL`, a
+// Hugo site built with a baseURL under /service/{name}) emits paths that
+// already carry the prefix. Re-prefixing them strands the client on
+// /service/{name}/service/{name}/… — a login ends on a 404 page even though the
+// session was created.
+func TestLocationHeaderIsIdempotentForMountAwareBackend(t *testing.T) {
+	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			http.Redirect(w, r, "/service/forge/user/login", http.StatusFound)
+		default:
+			t.Errorf("unexpected backend path %q", r.URL.Path)
+		}
+	})
+	srv := httptest.NewServer(backend)
+	defer srv.Close()
+	_, portStr, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := New(Config{ExternalPort: func(string) (int, bool) { return port, true }})
+	rec := httptest.NewRecorder()
+	h.ServeService(rec, httptest.NewRequest(http.MethodGet, "/service/forge/", nil), "forge")
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != "http://example.com/service/forge/user/login" {
+		t.Errorf("Location = %q, want http://example.com/service/forge/user/login", loc)
+	}
+}
+
+// The same backend behind a clean hostname: the prefix must come off, because
+// that hostname serves the service at its root.
+func TestLocationHeaderCleanURLsStripsBackendPrefix(t *testing.T) {
+	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/service/forge/johan/repo", http.StatusFound)
+	})
+	srv := httptest.NewServer(backend)
+	defer srv.Close()
+	_, portStr, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := New(Config{ExternalPort: func(string) (int, bool) { return port, true }})
+	req := httptest.NewRequest(http.MethodGet, "/service/forge/", nil)
+	req.Header.Set("X-Forwarded-Host", "git.example.com")
+	rec := httptest.NewRecorder()
+	h.ServeService(rec, req, "forge")
+
+	if loc := rec.Header().Get("Location"); loc != "http://git.example.com/johan/repo" {
+		t.Errorf("Location = %q, want http://git.example.com/johan/repo", loc)
+	}
+}
+
+// The collapse pass has to catch a doubled prefix that ends at a quote, not
+// only at a slash: that is what a mount-aware backend's own attribute looks
+// like once the blanket `="/` rule has run over it.
+func TestRewriteHTMLPathsCollapsesDoubledPrefixAtQuote(t *testing.T) {
+	body := []byte(`<html><head data-suburl="/service/forge/service/forge">` +
+		`<a href="/service/forge/docs/">docs</a></head></html>`)
+	out := string(rewriteHTMLPaths(body, "http://example.com/service/forge/", "/service/forge", false, false, false, ""))
+	if strings.Contains(out, "/service/forge/service/forge") {
+		t.Errorf("doubled prefix survived the collapse pass: %s", out)
+	}
+	for _, want := range []string{`data-suburl="/service/forge"`, `href="/service/forge/docs/"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+}

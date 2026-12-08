@@ -353,11 +353,30 @@ func (h *Handler) buildReverseProxy(r *http.Request, target *url.URL, service st
 			}
 		}
 
+		// A backend that knows its own mount — a git forge's EXTERNAL_URL, or a Hugo
+		// site built with a baseURL under /service/{name} — emits paths that
+		// already carry the prefix. The proxy strips the prefix on the way in
+		// (Rewrite above), so adding it again on the way out strands the
+		// client on /service/{name}/service/{name}/…, which no route serves:
+		// a login on such a service ends on a 404 even though the session was
+		// created. Treat the prefix as idempotent in both directions, the way
+		// rewriteSetCookiePath already does for cookie paths.
+		namesMount := outPath == prefix || strings.HasPrefix(outPath, prefix+"/")
+
 		var result string
-		if cleanURLs {
+		switch {
+		case cleanURLs && namesMount:
+			// Clean hostnames carry no prefix: drop the one the backend added.
+			result = strings.TrimPrefix(outPath, prefix)
+			if result == "" {
+				result = "/"
+			}
+		case cleanURLs:
 			// Clean URLs mode: don't add service prefix, just return the path
 			result = outPath
-		} else {
+		case namesMount:
+			result = outPath
+		default:
 			// Normal mode: add service prefix
 			result = singleJoiningSlash(prefix, outPath)
 		}

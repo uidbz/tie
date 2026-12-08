@@ -227,14 +227,14 @@ func TestStartServiceMemoryCap(t *testing.T) {
 }
 
 // TestStartServiceExtraPorts: a service that speaks more than one
-// protocol (gogs: HTTP + git-over-SSH) publishes its extra container
+// protocol (a git forge: HTTP + git-over-SSH) publishes its extra container
 // ports 1:1, and those pins stay out of the dynamic pool.
 func TestStartServiceExtraPorts(t *testing.T) {
 	m, argsLog := testManager(t, images.Image{
-		Name: "gogs", IsService: true, ServiceInternalPort: 3000,
+		Name: "forge", IsService: true, ServiceInternalPort: 3000,
 		ServiceExternalPort: 3000, ServiceExtraPorts: []int{2222},
 	})
-	if _, err := m.StartService("gogs"); err != nil {
+	if _, err := m.StartService("forge"); err != nil {
 		t.Fatal(err)
 	}
 	got := calls(t, argsLog)
@@ -242,7 +242,7 @@ func TestStartServiceExtraPorts(t *testing.T) {
 		t.Errorf("extra port mapping missing:\n%s", got)
 	}
 	// Both pins are held across stop/start, so the pool never hands them out.
-	if _, err := m.StopTask("gogs"); err != nil {
+	if _, err := m.StopTask("forge"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
