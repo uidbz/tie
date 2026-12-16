@@ -81,6 +81,10 @@ install -m 0755 "$SCRIPT_DIR/tie-triplestore" "$BINDIR/tie-triplestore"
 install -m 0755 "$SCRIPT_DIR/tie-filehost" "$BINDIR/tie-filehost"
 install -m 0755 "$SCRIPT_DIR/tie-smb" "$BINDIR/tie-smb"
 rm -f "$SCRIPT_DIR/tie" "$SCRIPT_DIR/tie-triplestore" "$SCRIPT_DIR/tie-filehost" "$SCRIPT_DIR/tie-smb"
+# The backup job (pull a primary filehost into this one). Laid down on every
+# host, enabled on none: it only belongs on a backup host.
+install -d "$PREFIX/lib/tie"
+install -m 0755 "$SCRIPT_DIR/backup/tie-blobsync.sh" "$PREFIX/lib/tie/tie-blobsync.sh"
 
 # --- Data dirs ----------------------------------------------------------
 log "creating data dirs under $DATADIR"
@@ -110,6 +114,10 @@ install_config "$REPO_ROOT/cmd/tie-filehost/tie-filehost.toml.example" \
 	"$CONFDIR/tie-filehost.toml" "BlobPath" "$DATADIR/data"
 install_config "$REPO_ROOT/cmd/tie-smb/tie-smb.toml.example" \
 	"$CONFDIR/tie-smb.toml" "TieConfig" "$CONFDIR/config.toml"
+if [ ! -e "$CONFDIR/blobsync.conf" ]; then
+	log "installing $CONFDIR/blobsync.conf (backup job; holds passwords: 0600)"
+	install -m 0600 -o "$TIE_USER" -g "$TIE_USER" "$SCRIPT_DIR/backup/blobsync.conf.example" "$CONFDIR/blobsync.conf"
+fi
 
 # --- Service files ------------------------------------------------------
 case "$INIT" in
@@ -118,6 +126,8 @@ systemd)
 	install -m 0644 "$SCRIPT_DIR/systemd/tie-triplestore.service" /etc/systemd/system/tie-triplestore.service
 	install -m 0644 "$SCRIPT_DIR/systemd/tie-filehost.service" /etc/systemd/system/tie-filehost.service
 	install -m 0644 "$SCRIPT_DIR/systemd/tie-smb.service" /etc/systemd/system/tie-smb.service
+	install -m 0644 "$SCRIPT_DIR/systemd/tie-blobsync.service" /etc/systemd/system/tie-blobsync.service
+	install -m 0644 "$SCRIPT_DIR/systemd/tie-blobsync.timer" /etc/systemd/system/tie-blobsync.timer
 	systemctl daemon-reload
 	log "enabling services"
 	systemctl enable tie-triplestore.service tie-filehost.service
@@ -131,6 +141,9 @@ systemd)
 	TieConfig at your tie client config (default $CONFDIR/config.toml), set
 	[[Users]], then opt in with:
 	    systemctl enable --now tie-smb
+
+	On a backup host, fill in $CONFDIR/blobsync.conf and enable the backup job:
+	    systemctl enable --now tie-blobsync.timer
 	EOF
 	;;
 openrc)
@@ -138,6 +151,7 @@ openrc)
 	install -m 0755 "$SCRIPT_DIR/openrc/tie-triplestore" /etc/init.d/tie-triplestore
 	install -m 0755 "$SCRIPT_DIR/openrc/tie-filehost" /etc/init.d/tie-filehost
 	install -m 0755 "$SCRIPT_DIR/openrc/tie-smb" /etc/init.d/tie-smb
+	install -m 0755 "$SCRIPT_DIR/openrc/tie-blobsync" /etc/init.d/tie-blobsync
 	log "adding services to the default runlevel"
 	rc-update add tie-triplestore default
 	rc-update add tie-filehost default
@@ -154,6 +168,10 @@ openrc)
 	It runs as $TIE_USER, so binding 445 needs
 	    setcap 'cap_net_bind_service=+ep' $BINDIR/tie-smb
 	(or set ListenOn to a high port).
+
+	On a backup host, fill in $CONFDIR/blobsync.conf and start the backup job:
+	    rc-update add tie-blobsync default && rc-service tie-blobsync start
+	(or run $PREFIX/lib/tie/tie-blobsync.sh from cron instead).
 	EOF
 	;;
 *)

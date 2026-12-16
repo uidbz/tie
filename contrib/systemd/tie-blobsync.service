@@ -1,0 +1,23 @@
+[Unit]
+Description=tie filehost backup: pull blobs from the primary into this backup
+Documentation=https://github.com/uidbz/tie/blob/master/docs/filehost-storage-and-backup.md
+After=network-online.target tie-filehost.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=tie
+Group=tie
+ExecStart=/usr/local/lib/tie/tie-blobsync.sh
+# A run that skipped some blobs (rotten or reaped at the source) exits 1; that
+# is reported, not retried — the next timer run re-diffs from scratch.
+SuccessExitStatus=1
+StateDirectory=tie
+Nice=10
+IOSchedulingClass=idle
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/tie

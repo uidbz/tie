@@ -1,0 +1,28 @@
+# /etc/tie/blobsync.conf — configuration for tie-blobsync (contrib/backup).
+# Install on the BACKUP host, mode 0600, owned by the user the job runs as.
+# See docs/filehost-storage-and-backup.md, "Backup".
+
+# The filehost to back up, and the local backup filehost.
+TIE_SYNC_FROM=https://primary.example:1162
+TIE_SYNC_TO=http://127.0.0.1:1162
+
+# Stores to copy (the same name on both sides). Empty = each default store.
+TIE_SYNC_STORES=""
+
+# A read-role account on the primary: the backup can read it, nothing more.
+TIE_SYNC_FROM_USER=backup
+TIE_SYNC_FROM_PASSWORD=change-me
+
+# A write-role account on the local backup filehost (leave empty if it allows
+# anonymous writes on localhost).
+TIE_SYNC_TO_USER=
+TIE_SYNC_TO_PASSWORD=
+
+# 1 = skip TLS certificate verification (self-signed primary).
+TIE_SYNC_INSECURE=0
+
+# Only for `tie-blobsync.sh --loop` (OpenRC); systemd uses its timer instead.
+TIE_SYNC_INTERVAL=6h
+
+# Where the last run's time, exit code and summary are written.
+TIE_SYNC_STATUS=/var/lib/tie/blobsync.status

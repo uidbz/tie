@@ -1,0 +1,37 @@
+#!/sbin/openrc-run
+# tie filehost backup for OpenRC, which has no timers: supervise-daemon keeps
+# `tie-blobsync.sh --loop` running, and the loop runs a sync every
+# TIE_SYNC_INTERVAL (see /etc/tie/blobsync.conf). If you prefer cron, skip
+# this service and add instead, e.g. to the tie user's crontab:
+#
+#   30 */6 * * *  /usr/local/lib/tie/tie-blobsync.sh >>/var/log/tie/tie-blobsync.log 2>&1
+
+description="tie filehost backup (pulls blobs from the primary)"
+
+command="/usr/local/lib/tie/tie-blobsync.sh"
+command_args="--loop"
+command_user="tie:tie"
+
+supervisor="supervise-daemon"
+directory="/var/lib/tie"
+pidfile="/run/${RC_SVCNAME}.pid"
+
+output_log="/var/log/tie/${RC_SVCNAME}.log"
+error_log="/var/log/tie/${RC_SVCNAME}.log"
+
+respawn_delay=60
+respawn_max=0
+
+depend() {
+	need net
+	after tie-filehost
+}
+
+start_pre() {
+	checkpath --directory --owner tie:tie --mode 0755 /var/lib/tie
+	checkpath --directory --owner tie:tie --mode 0755 /var/log/tie
+	if [ ! -r /etc/tie/blobsync.conf ]; then
+		eerror "/etc/tie/blobsync.conf is missing (see contrib/backup/blobsync.conf.example)"
+		return 1
+	fi
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the tie filehost backup every six hours
+
+[Timer]
+OnCalendar=00/6:30
+RandomizedDelaySec=15m
+# Catch up after the host was off at the scheduled time.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

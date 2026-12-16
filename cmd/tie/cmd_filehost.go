@@ -27,8 +27,8 @@ func cmdFilehost(a *app) *cli.Command {
 
 // cmdFilehostStatus prints one row per branch of every store from
 // GET /-/admin/stats. It is cron-able: exit 1 when a branch is offline (which
-// also pauses the reaper) or a dir index is not yet built, 4 when a filehost
-// cannot be asked.
+// also pauses the reaper), holds quarantined blobs, or the reaper is held by an
+// unhealed manifest; 4 when a filehost cannot be asked.
 func cmdFilehostStatus(a *app) *cli.Command {
 	return &cli.Command{
 		Name:  "status",
@@ -44,8 +44,8 @@ func cmdFilehostStatus(a *app) *cli.Command {
 			"account. The account needs Role = \"admin\" on the filehost.\n" +
 			"\n" +
 			"Exit status: 0 all clear; 1 a branch is offline (the reaper is paused\n" +
-			"until it is back), a branch holds quarantined (corrupt) blobs, the reaper\n" +
-			"is held by an unhealed manifest, or a store's dir index is still being built;\n" +
+			"until it is back), a branch holds quarantined (corrupt) blobs, or the\n" +
+			"reaper is held by an unhealed manifest;\n" +
 			"4 a filehost could not be reached or refused the request.",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "host", Usage: "Ask only this configured filehost ([FileHosts.<name>])"},
@@ -78,10 +78,6 @@ func cmdFilehostStatus(a *app) *cli.Command {
 					fmt.Fprintf(os.Stderr, "tie filehost status: %s: the reaper is held: corrupt directory manifests await healing %v\n", name, st.Reaper.HeldBy)
 				}
 				for _, s := range st.Stores {
-					if !s.DirIndexReady {
-						problems++
-						fmt.Fprintf(os.Stderr, "tie filehost status: %s: store %s: dir index not built yet (the reaper builds it before sweeping)\n", name, s.Name)
-					}
 					for _, b := range s.Branches {
 						if !b.Online {
 							problems++
@@ -113,7 +109,7 @@ func cmdFilehostStatus(a *app) *cli.Command {
 			case unreachable > 0:
 				return exitError{code: exitOperational, msg: fmt.Sprintf("%d %s could not be asked", unreachable, plural(unreachable, "filehost", "filehosts"))}
 			case problems > 0:
-				return exitError{code: exitProblems, msg: fmt.Sprintf("%d %s need attention", problems, plural(problems, "item", "items"))}
+				return exitError{code: exitProblems, msg: fmt.Sprintf("%d %s", problems, plural(problems, "item needs attention", "items need attention"))}
 			}
 			return nil
 		},
