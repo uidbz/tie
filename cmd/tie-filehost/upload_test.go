@@ -108,7 +108,7 @@ func TestUploadChecksumMismatchIs422(t *testing.T) {
 		t.Error("mismatched upload recorded retention")
 	}
 	// No temp-file litter left in the store.
-	if leftovers := listBlobs(st.path); len(leftovers) != 0 {
+	if leftovers := listBlobs(st.primaryPath()); len(leftovers) != 0 {
 		t.Errorf("store not clean after failed upload: %v", leftovers)
 	}
 }
@@ -159,7 +159,7 @@ func TestUploadInterruptedLeavesNoBlob(t *testing.T) {
 	if _, ok := h.s.findBlob(want); ok {
 		t.Error("interrupted upload left a blob at the content address")
 	}
-	if leftovers := listBlobs(st.path); len(leftovers) != 0 {
+	if leftovers := listBlobs(st.primaryPath()); len(leftovers) != 0 {
 		t.Errorf("temp upload litter left in store: %v", leftovers)
 	}
 }
@@ -255,7 +255,7 @@ func TestHashlessUploadStaysInStore(t *testing.T) {
 	if _, ok := h.s.findBlob(hash); !ok {
 		t.Fatal("hashless upload did not land in the store")
 	}
-	if leftovers := listBlobs(st.path); len(leftovers) != 1 {
+	if leftovers := listBlobs(st.primaryPath()); len(leftovers) != 1 {
 		t.Errorf("expected exactly the blob in the store, got %v", leftovers)
 	}
 }
@@ -266,7 +266,7 @@ func readBlob(t *testing.T, h *testHost, hash string) string {
 	if !ok {
 		t.Fatalf("blob %s not found", hash)
 	}
-	p, err := PathFromHash(st.path, hash)
+	p, err := PathFromHash(st.primaryPath(), hash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestDirIndexTracksUploads(t *testing.T) {
 	dirHash := strings.TrimSpace(string(dirBytes))
 	_ = child
 
-	if got := st.dirs.all(); len(got) != 1 || got[0] != dirHash {
+	if got := st.dirAll(); len(got) != 1 || got[0] != dirHash {
 		t.Fatalf("dir index = %v, want exactly the manifest %s", got, dirHash)
 	}
 
@@ -388,16 +388,16 @@ func TestDirIndexTracksUploads(t *testing.T) {
 	}
 	io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if len(st.dirs.all()) != 1 {
-		t.Errorf("a plain blob was indexed as a directory: %v", st.dirs.all())
+	if len(st.dirAll()) != 1 {
+		t.Errorf("a plain blob was indexed as a directory: %v", st.dirAll())
 	}
 
 	// Reopening the store reads the index back instead of rescanning.
 	srv2 := &server{}
-	if err := srv2.initStores(FilehostConfig{BlobPaths: []BlobPathConfig{{Name: "default", Path: st.path}}}); err != nil {
+	if err := srv2.initStores(FilehostConfig{BlobPaths: []BlobPathConfig{{Name: "default", Path: st.primaryPath()}}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := srv2.storeByName("default").dirs.all(); len(got) != 1 || got[0] != dirHash {
+	if got := srv2.storeByName("default").dirAll(); len(got) != 1 || got[0] != dirHash {
 		t.Errorf("dir index after restart = %v, want %s", got, dirHash)
 	}
 }

@@ -36,7 +36,7 @@ func benchStore(b *testing.B, n, d int) (*server, *blobStore) {
 	for i := 0; i < d; i++ {
 		h := hexHash(fmt.Sprintf("%04xe", i))
 		put(h, []byte(metadata.DirHeader+"deadbeef\tkid\t7\t\t\t\t\n"))
-		st.dirs.add(h)
+		st.addDir(h)
 	}
 	return srv, st
 }
@@ -48,7 +48,7 @@ func BenchmarkReaperMarkPhase(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		for _, h := range st.dirs.all() {
+		for _, h := range st.dirAll() {
 			srv.markReferences(h, map[string]bool{}, map[string]bool{})
 		}
 	}
@@ -61,8 +61,8 @@ func BenchmarkReaperMarkPhaseLegacy(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		for _, h := range listBlobs(st.path) {
-			p, err := PathFromHash(st.path, h)
+		for _, h := range listBlobs(st.primaryPath()) {
+			p, err := PathFromHash(st.primaryPath(), h)
 			if err != nil {
 				b.Fatal(err)
 			}

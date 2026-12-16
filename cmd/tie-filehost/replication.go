@@ -10,8 +10,8 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -60,7 +60,7 @@ func (s *server) keysHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = min(n, maxKeysLimit)
 	}
-	keys, more, err := listKeysAfter(st.path, cursor, limit)
+	keys, more, err := listStoreKeysAfter(st.roots(), cursor, limit)
 	if err != nil {
 		http.Error(w, "listing store: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -74,6 +74,36 @@ func (s *server) keysHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(reply)
+}
+
+// listStoreKeysAfter is listKeysAfter across a store's branches: each branch is
+// listed in order and the lists are merged, de-duplicated (a blob copied to two
+// branches is one key) and cut at limit. Taking limit keys from every branch is
+// enough: the first limit keys of the union are among them.
+func listStoreKeysAfter(roots []string, cursor string, limit int) (keys []string, more bool, err error) {
+	if len(roots) == 1 {
+		return listKeysAfter(roots[0], cursor, limit)
+	}
+	set := map[string]bool{}
+	for _, root := range roots {
+		ks, m, err := listKeysAfter(root, cursor, limit)
+		if err != nil {
+			return nil, false, err
+		}
+		more = more || m
+		for _, k := range ks {
+			set[k] = true
+		}
+	}
+	keys = make([]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	if len(keys) > limit {
+		keys, more = keys[:limit], true
+	}
+	return keys, more, nil
 }
 
 // listKeysAfter walks root in lexical order and returns up to limit blob
@@ -160,12 +190,11 @@ func (s *server) hasHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	reply := hasReply{Store: st.name, Present: []string{}, Absent: []string{}}
 	for _, h := range req.Hashes {
-		p, err := PathFromHash(st.path, h)
-		if err != nil {
+		if !metadata.IsHexHash(h) {
 			http.Error(w, "not a content address: "+h, http.StatusBadRequest)
 			return
 		}
-		if _, err := os.Stat(p); err == nil {
+		if _, ok := st.locate(h); ok {
 			reply.Present = append(reply.Present, h)
 		} else {
 			reply.Absent = append(reply.Absent, h)

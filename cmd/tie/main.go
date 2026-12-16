@@ -350,6 +350,7 @@ func newRootCommand(a *app) *cli.Command {
 			cmdHistory(a),
 			cmdPlaylist(a),
 			cmdSyncBlobs(a),
+			cmdFilehost(a),
 		},
 	}
 }

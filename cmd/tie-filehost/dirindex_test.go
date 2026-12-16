@@ -17,7 +17,7 @@ import (
 // Start-up must only read the index.
 func TestInitStoresDoesNotScanTheStore(t *testing.T) {
 	dir := t.TempDir()
-	st := &blobStore{path: dir}
+	st := testStore(dir)
 	child := hexHash("b1")
 	dirHash := hexHash("b2")
 	writeBlob(t, st, child, []byte("child"))
@@ -31,7 +31,7 @@ func TestInitStoresDoesNotScanTheStore(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, dirIndexFileName)); !os.IsNotExist(err) {
 		t.Error("start-up scanned the store: the dir index exists before a request was ever served")
 	}
-	if srv.storeByName("s").dirs.ready {
+	if srv.storeByName("s").dirsReady() {
 		t.Error("a store that was never scanned reports a ready index")
 	}
 }
@@ -79,7 +79,7 @@ func TestReaperBuildsDirIndexBeforeSweeping(t *testing.T) {
 // unprotected. An index without the marker must be re-scanned, not trusted.
 func TestReaperRescansInterruptedDirIndex(t *testing.T) {
 	dir := t.TempDir()
-	st := &blobStore{path: dir}
+	st := testStore(dir)
 	child := hexHash("d1")
 	dirHash := hexHash("d2")
 	writeBlob(t, st, child, []byte("child"))
@@ -108,7 +108,7 @@ func TestReaperRescansInterruptedDirIndex(t *testing.T) {
 	if err := srv.initStores(FilehostConfig{BlobPaths: []BlobPathConfig{{Name: "s", Path: dir}}}); err != nil {
 		t.Fatal(err)
 	}
-	if srv.storeByName("s").dirs.ready {
+	if srv.storeByName("s").dirsReady() {
 		t.Error("an index without the completion marker is treated as complete")
 	}
 

@@ -68,6 +68,13 @@ func loadDirIndex(root string) (*dirIndex, bool, error) {
 	return d, true, nil
 }
 
+// isReady reports whether a full scan has completed.
+func (d *dirIndex) isReady() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.ready
+}
+
 // has reports whether a hash is recorded.
 func (d *dirIndex) has(hash string) bool {
 	d.mu.Lock()
@@ -168,21 +175,26 @@ func (d *dirIndex) all() []string {
 // while it counts. Each hash found is appended as it is discovered, so an
 // interrupted scan keeps the work it did instead of starting over, and the
 // mutex is taken per entry so uploads are not queued behind the walk.
-func (d *dirIndex) bootstrap(root string) {
+//
+// roots are the store's branch directories; all of them must be online, or the
+// scan is not complete (the reaper never calls this with a branch offline).
+func (d *dirIndex) bootstrap(roots []string) {
 	start := time.Now()
 	scanned, found := 0, 0
-	for _, h := range listBlobs(root) {
-		scanned++
-		if d.has(h) {
-			continue
-		}
-		p, err := PathFromHash(root, h)
-		if err != nil {
-			continue
-		}
-		if isDirBlob(p) {
-			d.add(h)
-			found++
+	for _, root := range roots {
+		for _, h := range listBlobs(root) {
+			scanned++
+			if d.has(h) {
+				continue
+			}
+			p, err := PathFromHash(root, h)
+			if err != nil {
+				continue
+			}
+			if isDirBlob(p) {
+				d.add(h)
+				found++
+			}
 		}
 	}
 	d.mu.Lock()
@@ -200,7 +212,7 @@ func (d *dirIndex) bootstrap(root string) {
 // It is only sound on a ready index: without a completed scan, blobs older than
 // the index file may never have been looked at, and this cheap path would
 // report them as absent.
-func (d *dirIndex) repair(root string) {
+func (d *dirIndex) repair(roots []string) {
 	if !d.ready {
 		return
 	}
@@ -210,18 +222,20 @@ func (d *dirIndex) repair(root string) {
 	}
 	start := time.Now()
 	scanned, found := 0, 0
-	for _, h := range listBlobsModifiedSince(root, info.ModTime()) {
-		scanned++
-		if d.has(h) {
-			continue
-		}
-		p, err := PathFromHash(root, h)
-		if err != nil {
-			continue
-		}
-		if isDirBlob(p) {
-			d.add(h)
-			found++
+	for _, root := range roots {
+		for _, h := range listBlobsModifiedSince(root, info.ModTime()) {
+			scanned++
+			if d.has(h) {
+				continue
+			}
+			p, err := PathFromHash(root, h)
+			if err != nil {
+				continue
+			}
+			if isDirBlob(p) {
+				d.add(h)
+				found++
+			}
 		}
 	}
 	if found > 0 {

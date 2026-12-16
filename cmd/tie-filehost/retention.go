@@ -1,7 +1,27 @@
 package main
 
+// The retention index: which blobs expire, when, and who may change that.
+//
+// In memory it is one map per store, guarded by one mutex — the lock the
+// dedup claim and the reaper's sweep share (see blobStore.claimExisting). On
+// disk every record lives on the branch that holds its blob, in an
+// append-only log (.tie-retention.log): one JSON object per line, the last
+// line for a hash wins, and a line with "d":true forgets it. A change appends
+// one line; the log is compacted (rewritten with only the live entries) at
+// start-up and after each reaper sweep. A crash can tear only the last line,
+// which the loader skips.
+//
+// That replaces .tie-retention.json, a single file rewritten in full on
+// every upload that carried a retention — a cost that grew with the store.
+// An existing .tie-retention.json is read once, folded into the log, and
+// renamed to .tie-retention.json.migrated.
+
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,10 +30,12 @@ import (
 	"github.com/uidbz/tie/metadata"
 )
 
-// retentionFileName is the reserved index file in the datastore root. The
-// leading dot keeps it distinct from the 2-hex shard directories, and the
-// 64-char hash validation on the download/upload paths already rejects it as a
-// blob name, so it can never collide with stored content.
+// retentionLogName is the per-branch retention log. The leading dot keeps it
+// distinct from the 2-hex shard directories, and the 64-char hash validation
+// on every blob route rejects it as a blob name.
+const retentionLogName = ".tie-retention.log"
+
+// retentionFileName is the pre-log index, migrated on first start.
 const retentionFileName = ".tie-retention.json"
 
 // blobRetention is one entry in the retention index. A blob absent from the
@@ -29,12 +51,26 @@ type blobRetention struct {
 	UpdatedAt int64 `json:"updated_at"`
 }
 
-// retentionIndex is the in-memory, mutex-guarded map of blob hash -> retention,
-// persisted atomically to retentionFileName in the datastore root.
+// logRecord is one line of a retention log.
+type logRecord struct {
+	Hash      string `json:"h"`
+	Owner     string `json:"o,omitempty"`
+	ExpiresAt int64  `json:"e,omitempty"`
+	UpdatedAt int64  `json:"u,omitempty"`
+	Deleted   bool   `json:"d,omitempty"`
+}
+
+// retentionIndex is a store's retention entries plus where each is recorded.
 type retentionIndex struct {
 	mu      sync.Mutex
-	path    string
 	entries map[string]blobRetention
+	// where is the branch whose log holds each entry.
+	where map[string]*branch
+	// branches are the store's branches; only online ones are read or written.
+	branches []*branch
+	// branchOf locates the branch holding a blob, for an entry not yet
+	// recorded anywhere (a first store, or an entry set directly by a test).
+	branchOf func(hash string) *branch
 }
 
 // hashToken returns the stored form of an owner token: its tie content address.
@@ -51,43 +87,201 @@ func hashToken(token string) string {
 	return h
 }
 
-// loadRetentionIndex reads the index from the datastore root. A missing file is
-// not an error: it yields an empty index (all blobs permanent).
-func loadRetentionIndex(root string) (*retentionIndex, error) {
+// loadRetention reads the logs of a store's online branches (migrating any
+// legacy .tie-retention.json), then compacts every log. branchOf locates a
+// blob's branch for records that do not have one yet.
+func loadRetention(branches []*branch, branchOf func(string) *branch) (*retentionIndex, error) {
 	ri := &retentionIndex{
-		path:    filepath.Join(root, retentionFileName),
-		entries: map[string]blobRetention{},
+		entries:  map[string]blobRetention{},
+		where:    map[string]*branch{},
+		branches: branches,
+		branchOf: branchOf,
 	}
-	data, err := os.ReadFile(ri.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return ri, nil
+	var migrated []string
+	for _, b := range branches {
+		if !b.online {
+			continue
 		}
+		legacy := filepath.Join(b.path, retentionFileName)
+		if data, err := os.ReadFile(legacy); err == nil {
+			old := map[string]blobRetention{}
+			if len(data) > 0 {
+				if err := json.Unmarshal(data, &old); err != nil {
+					return nil, err
+				}
+			}
+			for h, e := range old {
+				ri.merge(h, e, b)
+			}
+			migrated = append(migrated, legacy)
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+		if err := ri.readLog(b); err != nil {
+			return nil, err
+		}
+	}
+	ri.mu.Lock()
+	err := ri.compactLocked()
+	ri.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
-	if len(data) == 0 {
-		return ri, nil
-	}
-	if err := json.Unmarshal(data, &ri.entries); err != nil {
-		return nil, err
-	}
-	if ri.entries == nil {
-		ri.entries = map[string]blobRetention{}
+	// The log now holds everything the old file did; keep the file under a
+	// new name rather than delete it, so a downgrade can be undone by hand.
+	for _, p := range migrated {
+		if err := os.Rename(p, p+".migrated"); err != nil {
+			slog.Warn("retention index migrated, but the old file could not be renamed", "path", p, "err", err)
+		} else {
+			slog.Info("migrated retention index to the append-only log", "from", p)
+		}
 	}
 	return ri, nil
 }
 
-// save writes the index atomically (temp file + rename). Callers must hold mu.
-func (ri *retentionIndex) save() error {
-	data, err := json.MarshalIndent(ri.entries, "", "  ")
+// merge folds a record found on branch b into the index. When two branches
+// both hold an entry for a hash (a blob copied mid-drain), the newer wins.
+func (ri *retentionIndex) merge(hash string, e blobRetention, b *branch) {
+	if cur, ok := ri.entries[hash]; ok && cur.UpdatedAt > e.UpdatedAt {
+		return
+	}
+	ri.entries[hash] = e
+	ri.where[hash] = b
+}
+
+// readLog replays one branch's log. A line that does not parse — the torn
+// tail of a crash mid-append — is skipped.
+func (ri *retentionIndex) readLog(b *branch) error {
+	data, err := os.ReadFile(filepath.Join(b.path, retentionLogName))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 0, 4096), 1<<20)
+	for sc.Scan() {
+		var r logRecord
+		if json.Unmarshal(sc.Bytes(), &r) != nil || !metadata.IsHexHash(r.Hash) {
+			continue
+		}
+		if r.Deleted {
+			if ri.where[r.Hash] == b {
+				delete(ri.entries, r.Hash)
+				delete(ri.where, r.Hash)
+			}
+			continue
+		}
+		ri.merge(r.Hash, blobRetention{OwnerTokenHash: r.Owner, ExpiresAt: r.ExpiresAt, UpdatedAt: r.UpdatedAt}, b)
+	}
+	return sc.Err()
+}
+
+// branchForLocked is the branch an entry is recorded on: where it already is,
+// else the branch holding the blob. nil when the blob is nowhere online.
+func (ri *retentionIndex) branchForLocked(hash string) *branch {
+	if b := ri.where[hash]; b != nil && b.online {
+		return b
+	}
+	if ri.branchOf != nil {
+		return ri.branchOf(hash)
+	}
+	return nil
+}
+
+// appendLocked writes one record to a branch log and syncs it.
+func appendRecord(b *branch, r logRecord) error {
+	line, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	tmp := ri.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0644); err != nil {
+	f, err := os.OpenFile(filepath.Join(b.path, retentionLogName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, ri.path)
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// errNoBranch is returned when an entry has to be recorded for a blob that is
+// on no online branch.
+var errNoBranch = errors.New("retention: the blob is on no online branch")
+
+// persistLocked records the current entry for hash on its branch.
+func (ri *retentionIndex) persistLocked(hash string) error {
+	e := ri.entries[hash]
+	b := ri.branchForLocked(hash)
+	if b == nil {
+		return errNoBranch
+	}
+	if err := appendRecord(b, logRecord{Hash: hash, Owner: e.OwnerTokenHash, ExpiresAt: e.ExpiresAt, UpdatedAt: e.UpdatedAt}); err != nil {
+		return err
+	}
+	ri.where[hash] = b
+	return nil
+}
+
+// forgetLocked drops the entry for hash and records that on its branch. The
+// in-memory entry goes even if the append fails: the blob is already gone,
+// and the next compaction rewrites the log without it.
+func (ri *retentionIndex) forgetLocked(hash string) {
+	b := ri.branchForLocked(hash)
+	delete(ri.entries, hash)
+	delete(ri.where, hash)
+	if b == nil {
+		return
+	}
+	if err := appendRecord(b, logRecord{Hash: hash, Deleted: true}); err != nil {
+		slog.Error("retention: recording a removal", "branch", b.path, "hash", hash, "err", err)
+	}
+}
+
+// compactLocked rewrites every online branch's log with only the entries it
+// holds. Callers must hold mu.
+func (ri *retentionIndex) compactLocked() error {
+	per := map[*branch][]logRecord{}
+	for h, e := range ri.entries {
+		b := ri.branchForLocked(h)
+		if b == nil {
+			continue // the blob's branch is offline: its own log still has it
+		}
+		ri.where[h] = b
+		per[b] = append(per[b], logRecord{Hash: h, Owner: e.OwnerTokenHash, ExpiresAt: e.ExpiresAt, UpdatedAt: e.UpdatedAt})
+	}
+	for _, b := range ri.branches {
+		if !b.online {
+			continue
+		}
+		recs := per[b]
+		path := filepath.Join(b.path, retentionLogName)
+		if len(recs) == 0 {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			continue
+		}
+		var buf bytes.Buffer
+		for _, r := range recs {
+			line, err := json.Marshal(r)
+			if err != nil {
+				return err
+			}
+			buf.Write(line)
+			buf.WriteByte('\n')
+		}
+		if err := writeFileAtomic(path, buf.Bytes(), 0644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // get returns the entry for a hash and whether it exists.
@@ -156,7 +350,7 @@ func (ri *retentionIndex) recordUploadLocked(hash string, expiresAt int64, token
 	}
 	e.UpdatedAt = now
 	ri.entries[hash] = e
-	return ri.save()
+	return ri.persistLocked(hash)
 }
 
 // setRetention is the explicit owner action: it may both shorten and extend,
@@ -172,7 +366,7 @@ func (ri *retentionIndex) setRetention(hash string, expiresAt int64, token strin
 	}
 	e.UpdatedAt = now
 	ri.entries[hash] = e
-	return ri.save()
+	return ri.persistLocked(hash)
 }
 
 // maxExpiry returns the longer-lived of two expiries, treating 0 (infinite) as

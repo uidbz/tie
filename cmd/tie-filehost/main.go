@@ -26,8 +26,8 @@ import (
 type User struct {
 	Username string
 	Password string
-	// Role is "read" (download only) or "write" (upload + download). Empty
-	// defaults to "write".
+	// Role is "read" (download only), "write" (upload + download) or "admin"
+	// (write + the /-/admin/ management routes). Empty defaults to "write".
 	Role string
 }
 
@@ -54,11 +54,16 @@ type FilehostConfig struct {
 	// Deprecated in favor of BlobPaths; when BlobPaths is empty a single
 	// "default" store is synthesized from BlobPath (permanent retention).
 	BlobPath string
-	// BlobPaths configures one or more named physical stores. Uploads route to a
-	// store by the Tie-Store header (empty targets the "default" store, or the
-	// first listed); reads search all stores by hash. Each store keeps its own
-	// retention index and DefaultRetention, so dedup is per-store.
+	// BlobPaths configures one or more named stores. Uploads route to a store
+	// by the Tie-Store header (empty targets the "default" store, or the first
+	// listed); reads search all stores by hash. Each store keeps its own
+	// retention index and DefaultRetention, so dedup is per-store. A store may
+	// spread over several disks with [[BlobPaths.Branches]] (ADR 0003).
 	BlobPaths []BlobPathConfig
+	// UsageScanInterval is how often each branch is walked to recount its
+	// blobs and bytes for /-/admin/stats (uploads and sweeps adjust the counts
+	// in between). Empty uses the default (6h); "0" scans only at start-up.
+	UsageScanInterval string
 	// ReapInterval is how often expired blobs are reaped, as a Go duration
 	// string (e.g. "1h"). Empty or "0" disables the reaper.
 	ReapInterval string
@@ -157,6 +162,15 @@ func defaultConfig() FilehostConfig {
 	}
 }
 
+// parseIntervalDefault parses a Go duration config value: empty selects def,
+// "0" (or any zero duration) disables the job it controls.
+func parseIntervalDefault(s string, def time.Duration) (time.Duration, error) {
+	if s == "" {
+		return def, nil
+	}
+	return time.ParseDuration(s)
+}
+
 // parseRetention reads the Tie-Retention header into an absolute unix expiry.
 // Absent or "infinite" means permanent (0). Otherwise the value is a Go
 // duration (e.g. "72h") added to now.
@@ -226,7 +240,7 @@ func (s *server) uploadHandler(w http.ResponseWriter, r *http.Request, h string)
 			return
 		case claimed:
 			if claimedIsDir {
-				st.dirs.add(h)
+				st.addDir(h)
 			}
 			slog.Info("dedup upload", "hash", h, "store", st.name)
 			fmt.Fprint(w, h)
@@ -234,8 +248,12 @@ func (s *server) uploadHandler(w http.ResponseWriter, r *http.Request, h string)
 		}
 	}
 
-	hashHex, existed, isDir, err := putBlob(st, r.Body, h)
+	hashHex, existed, isDir, err := putBlob(st, r.Body, h, r.ContentLength)
 	switch {
+	case errors.Is(err, errNoSpace):
+		slog.Error("no branch has room for an upload", "store", st.name, "size", r.ContentLength)
+		http.Error(w, "Insufficient storage: no branch of store "+st.name+" has room", http.StatusInsufficientStorage)
+		return
 	case errors.Is(err, errChecksumMismatch):
 		slog.Warn("checksum mismatch; nothing stored", "expected", h)
 		http.Error(w, "Checksum mismatch", http.StatusUnprocessableEntity)
@@ -256,7 +274,7 @@ func (s *server) uploadHandler(w http.ResponseWriter, r *http.Request, h string)
 	// Index directory manifests as they land, so the reaper's mark phase walks
 	// this set instead of opening every blob in the store (§5.2 item 9).
 	if isDir {
-		st.dirs.add(hashHex)
+		st.addDir(hashHex)
 	}
 	slog.Info("stored blob", "hash", hashHex, "store", st.name)
 	fmt.Fprint(w, hashHex)
@@ -276,11 +294,12 @@ func (s *server) downloadHandler(w http.ResponseWriter, r *http.Request, hash st
 // first byte used to put seconds to minutes between a client's request and the
 // first byte of a multi-GB object (§4.16).
 func (s *server) serveBlob(w http.ResponseWriter, r *http.Request, name, hash string, st *blobStore) {
-	path, err := PathFromHash(st.path, hash)
-	if err != nil { // unreachable: withHash validated the hash
-		http.Error(w, "Invalid hash", http.StatusBadRequest)
+	c, ok := st.locate(hash)
+	if !ok {
+		http.NotFound(w, r)
 		return
 	}
+	path := c.path
 	info, err := os.Stat(path)
 	if err != nil {
 		http.NotFound(w, r)
@@ -288,6 +307,7 @@ func (s *server) serveBlob(w http.ResponseWriter, r *http.Request, name, hash st
 	}
 	if s.cache != nil {
 		if h, ok := s.cache.peek(hash); ok {
+			s.stats.cacheHits.Add(1)
 			defer h.Close()
 			if ct := sniffReader(h.Section()); ct != "" {
 				w.Header().Set("Content-Type", ct)
@@ -295,6 +315,7 @@ func (s *server) serveBlob(w http.ResponseWriter, r *http.Request, name, hash st
 			http.ServeContent(w, r, name, info.ModTime(), h.Section())
 			return
 		}
+		s.stats.cacheMisses.Add(1)
 		defer s.cache.fill(hash, path)
 	}
 	// Blobs are stored under their hash with no extension, so http.ServeContent
@@ -356,19 +377,19 @@ func (s *server) versionHandler(w http.ResponseWriter, r *http.Request) {
 
 // statHandler reports whether a blob exists in the store, without transferring
 // it. It answers HEAD /{hash}: 200 with a Content-Length when the blob is
-// present, 404 when absent. Existence is checked against the primary store
-// (BlobPath) directly — a blob is the durable content of record, so a blob that
+// present, 404 when absent. Existence is checked against the store's branches
+// directly — a blob is the durable content of record, so a blob that
 // happens to be only in the cache still counts as existing, and a never-uploaded
 // or reaped blob is a clean 404. The blob is never copied into the cache for a
 // stat, and no body is read or written, so a full-store sweep costs one stat per
 // hash.
 func (s *server) statHandler(w http.ResponseWriter, r *http.Request, hash string, st *blobStore) {
-	p, err := PathFromHash(st.path, hash)
-	if err != nil { // unreachable: withHash validated the hash
-		http.Error(w, "Invalid hash", http.StatusBadRequest)
+	c, ok := st.locate(hash)
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	info, err := os.Stat(p)
+	info, err := os.Stat(c.path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			w.WriteHeader(http.StatusNotFound)
@@ -431,6 +452,9 @@ func (s *server) getRetentionHandler(w http.ResponseWriter, r *http.Request, has
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "init-branch" {
+		os.Exit(initBranchMain(os.Args[2:]))
+	}
 	flags := daemon.ParseFlags("tie-filehost", "tie-filehost.toml", `Content-addressed file server
 -----------------------------
 Configuration (data path, listen address, TLS) is read from a TOML file.
@@ -467,13 +491,27 @@ set CertFile/KeyFile to serve HTTPS directly.
 		os.Exit(1)
 	}
 
+	usageInterval, errUsage := parseIntervalDefault(cfg.UsageScanInterval, defaultUsageScanInterval)
+	if errUsage != nil {
+		slog.Error("invalid UsageScanInterval", "err", errUsage)
+		os.Exit(1)
+	}
+
 	srv := &server{}
 	if err := srv.initStores(cfg); err != nil {
 		slog.Error("configuring blob stores", "err", err)
 		os.Exit(1)
 	}
+	srv.stats.reapInterval, srv.stats.reapDryRun = reapInterval, cfg.ReapDryRun
 	for _, st := range srv.stores {
-		slog.Info("blob store", "name", st.name, "path", st.path, "defaultRetention", st.defaultRetention)
+		slog.Info("blob store", "name", st.name, "branches", len(st.branches),
+			"policy", st.policy, "defaultRetention", st.defaultRetention)
+		for _, b := range st.branches {
+			slog.Info("branch", "store", st.name, "id", b.id, "path", b.path, "mode", b.mode, "online", b.online)
+		}
+	}
+	if off := srv.offlineBranches(); len(off) > 0 {
+		slog.Warn("offline branches: the reaper will not sweep until every branch is back", "branches", off)
 	}
 
 	if cfg.CachePath != "" {
@@ -482,6 +520,7 @@ set CertFile/KeyFile to serve HTTPS directly.
 			maxBytes = 1 << 30 // 1 GiB default when CacheSizeGB is unset/zero
 		}
 		var errCache error
+		srv.stats.cacheMaxBytes = maxBytes
 		if srv.cache, errCache = newBlobCache(filepath.Clean(cfg.CachePath), maxBytes); errCache != nil {
 			slog.Error("initializing blob cache", "err", errCache)
 			os.Exit(1)
@@ -503,6 +542,7 @@ set CertFile/KeyFile to serve HTTPS directly.
 	handler := limitMiddleware(router, maxConcurrent, maxBodyBytes)
 
 	startReaper(reapInterval, cfg.ReapDryRun, srv)
+	startUsageScans(usageInterval, srv)
 
 	if err := serve(handler, cfg); err != nil {
 		slog.Error("server error", "err", err)

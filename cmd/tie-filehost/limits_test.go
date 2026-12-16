@@ -99,7 +99,7 @@ func TestChunkedBodyOverCapAnswers413(t *testing.T) {
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Errorf("chunked 4096 vs cap 1024: got %d, want 413", resp.StatusCode)
 	}
-	if got := storedBlobs(t, h.st.path); len(got) != 0 {
+	if got := storedBlobs(t, h.st.primaryPath()); len(got) != 0 {
 		t.Errorf("over-cap upload stored %v; nothing must be committed", got)
 	}
 }
@@ -121,7 +121,7 @@ func TestUnderCapUploadStillSucceeds(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("upload exactly at the cap: got %d, want 200", resp.StatusCode)
 	}
-	if got := storedBlobs(t, h.st.path); len(got) != 1 {
+	if got := storedBlobs(t, h.st.primaryPath()); len(got) != 1 {
 		t.Errorf("stored %v, want the one blob", got)
 	}
 }

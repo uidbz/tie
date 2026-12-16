@@ -69,6 +69,9 @@ func (s *server) routes(mux *http.ServeMux, store *auth.Store) {
 	// keysHandler already resolves an empty name to the default store.
 	mux.HandleFunc("GET /-/keys", store.Require(auth.AccessRead, s.keysHandler))
 	mux.HandleFunc("POST /-/has", store.Require(auth.AccessRead, s.hasHandler))
+	// Management (ADR 0003): the admin role only — never anonymous, even on a
+	// filehost whose AnonymousAccess is "write".
+	mux.HandleFunc("GET /-/admin/stats", store.Require(auth.AccessAdmin, s.adminStatsHandler))
 	mux.HandleFunc("GET /{hash}", store.Require(auth.AccessRead, s.withHash(s.downloadHandler)))
 	mux.HandleFunc("HEAD /{hash}", store.Require(auth.AccessRead, s.withHash(s.statHandler)))
 	mux.HandleFunc("GET /{hash}/{filename}", store.Require(auth.AccessRead, s.withHash(s.namedDownloadHandler)))

@@ -32,7 +32,7 @@ func blobExists(t *testing.T, srv *server, hash string) bool {
 	if !ok {
 		return false
 	}
-	path, err := PathFromHash(st.path, hash)
+	path, err := PathFromHash(st.primaryPath(), hash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestDryRunLeavesShardDirsAlone(t *testing.T) {
 	writeBlob(t, st, orphan, []byte("orphan"))
 	setExpired(t, st, orphan, now-10)
 
-	path, err := PathFromHash(st.path, orphan)
+	path, err := PathFromHash(st.primaryPath(), orphan)
 	if err != nil {
 		t.Fatal(err)
 	}

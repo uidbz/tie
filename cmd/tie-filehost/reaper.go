@@ -28,7 +28,9 @@ func startReaper(interval time.Duration, dryRun bool, srv *server) {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for range ticker.C {
-			deleted, kept := srv.reapOnce(time.Now().Unix(), dryRun)
+			start := time.Now()
+			deleted, kept := srv.reapOnce(start.Unix(), dryRun)
+			srv.stats.recordReap(start, time.Now(), deleted, kept, srv.offlineBranches())
 			if dryRun {
 				slog.Info("reaper dry run complete", "wouldRemove", deleted, "keptReferenced", kept)
 				continue
@@ -48,7 +50,17 @@ func startReaper(interval time.Duration, dryRun bool, srv *server) {
 // With dryRun the pass is read-only: the mark phase runs identically, every
 // candidate is logged with its store and expiry, and nothing is removed, pruned
 // or rewritten. The counts mean "would be removed" / "would be kept".
+//
+// While any branch of any store is offline the pass does nothing. A directory
+// manifest on the missing disk cannot be read, so it cannot protect its
+// children, and sweeping then would delete blobs a live directory still lists;
+// the dir index bootstrap would likewise mark a partial scan complete. Pausing
+// costs only disk space until the branch is back.
 func (srv *server) reapOnce(now int64, dryRun bool) (deleted, kept int) {
+	if off := srv.offlineBranches(); len(off) > 0 {
+		slog.Warn("reaper skipped: branches are offline", "branches", off)
+		return 0, 0
+	}
 	passStart := time.Now()
 	// Union the expired sets, remembering which store owns each expired hash.
 	expired := map[string]*blobStore{}
@@ -74,11 +86,13 @@ func (srv *server) reapOnce(now int64, dryRun bool) (deleted, kept int) {
 	// strength of such an index deletes the children of directories it never
 	// looked at.
 	for _, st := range srv.stores {
-		if !st.dirs.ready {
-			st.dirs.bootstrap(st.path)
-			continue
+		for _, b := range st.branches {
+			if !b.dirs.isReady() {
+				b.dirs.bootstrap([]string{b.path})
+				continue
+			}
+			b.dirs.repair([]string{b.path})
 		}
-		st.dirs.repair(st.path)
 	}
 
 	// Mark phase: protect every blob reachable from a live directory in any
@@ -91,7 +105,7 @@ func (srv *server) reapOnce(now int64, dryRun bool) (deleted, kept int) {
 	protected := map[string]bool{}
 	visited := map[string]bool{}
 	for _, st := range srv.stores {
-		for _, h := range st.dirs.all() {
+		for _, h := range st.dirAll() {
 			if _, isExpired := expired[h]; isExpired {
 				continue // an expired directory is not a live root
 			}
@@ -103,8 +117,10 @@ func (srv *server) reapOnce(now int64, dryRun bool) (deleted, kept int) {
 	// under it (TOCTOU). Re-walk for blobs whose mtime postdates the pass and
 	// mark their references too.
 	for _, st := range srv.stores {
-		for _, h := range listBlobsModifiedSince(st.path, passStart) {
-			srv.markReferences(h, protected, visited)
+		for _, root := range st.roots() {
+			for _, h := range listBlobsModifiedSince(root, passStart) {
+				srv.markReferences(h, protected, visited)
+			}
 		}
 	}
 
@@ -121,7 +137,7 @@ func (srv *server) reapOnce(now int64, dryRun bool) (deleted, kept int) {
 		deleted += sweepStore(st, hashes, now, dryRun)
 		// Forget reaped manifests so the index tracks the live set.
 		for _, h := range hashes {
-			st.dirs.remove(h)
+			st.removeDir(h)
 		}
 	}
 	return deleted, kept
@@ -135,19 +151,31 @@ func (srv *server) reapOnce(now int64, dryRun bool) (deleted, kept int) {
 // permanent, or no longer expired is skipped — and the same re-check runs in dry
 // run, so the report describes what a real pass would do now, not what the
 // snapshot said minutes ago.
+//
+// Every copy of the blob is removed (one per branch it is on). A copy on a
+// read-only ("ro") branch cannot be removed, so such a blob is left alone —
+// bytes and index entry — and retried on the next pass.
 func sweepStore(s *blobStore, hashes []string, now int64, dryRun bool) (deleted int) {
 	s.retention.mu.Lock()
 	defer s.retention.mu.Unlock()
 	changed := false
+next:
 	for _, h := range hashes {
 		e, ok := s.retention.entries[h]
 		if !ok || e.ExpiresAt == 0 || now < e.ExpiresAt {
 			continue // re-extended or made permanent since the snapshot
 		}
-		path, err := PathFromHash(s.path, h)
-		if err != nil {
+		if _, err := PathFromHash("", h); err != nil {
 			slog.Error("reaper: malformed hash in index", "hash", h, "err", err)
 			continue
+		}
+		copies := s.locateAll(h)
+		for _, c := range copies {
+			if !c.b.deletable() {
+				slog.Info("reaper: expired blob is on a read-only branch; kept",
+					"store", s.name, "hash", h, "branch", c.b.path)
+				continue next
+			}
 		}
 		if dryRun {
 			slog.Info("reaper dry run: would remove blob",
@@ -155,18 +183,35 @@ func sweepStore(s *blobStore, hashes []string, now int64, dryRun bool) (deleted 
 			deleted++
 			continue
 		}
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			slog.Error("reaper: error removing blob", "path", path, "err", err)
-			continue
+		failed := false
+		for _, c := range copies {
+			var size int64
+			if info, err := os.Stat(c.path); err == nil {
+				size = info.Size()
+			}
+			if err := os.Remove(c.path); err != nil {
+				if !os.IsNotExist(err) {
+					slog.Error("reaper: error removing blob", "path", c.path, "err", err)
+					failed = true
+				}
+				continue
+			}
+			c.b.blobs.Add(-1)
+			c.b.bytes.Add(-size)
+			pruneShardDirs(c.b.path, c.path)
 		}
-		pruneShardDirs(s.path, path)
-		delete(s.retention.entries, h)
+		if failed {
+			continue // keep the entry so the next pass retries the rest
+		}
+		s.retention.forgetLocked(h)
 		changed = true
 		deleted++
 	}
 	if changed {
-		if err := s.retention.save(); err != nil {
-			slog.Error("reaper: error saving index", "store", s.name, "err", err)
+		// The sweep appended one removal line per blob; rewrite the logs
+		// without them so they track the live set.
+		if err := s.retention.compactLocked(); err != nil {
+			slog.Error("reaper: compacting retention logs", "store", s.name, "err", err)
 		}
 	}
 	return deleted
@@ -252,11 +297,11 @@ func (srv *server) dirChildren(hash string) []string {
 	if !ok {
 		return nil
 	}
-	path, err := PathFromHash(st.path, hash)
-	if err != nil {
+	c, ok := st.locate(hash)
+	if !ok {
 		return nil
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(c.path)
 	if err != nil {
 		return nil
 	}
