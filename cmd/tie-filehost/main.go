@@ -461,8 +461,13 @@ func (s *server) getRetentionHandler(w http.ResponseWriter, r *http.Request, has
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "init-branch" {
-		os.Exit(initBranchMain(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "init-branch":
+			os.Exit(initBranchMain(os.Args[2:]))
+		case "drain":
+			os.Exit(drainMain(os.Args[2:]))
+		}
 	}
 	flags := daemon.ParseFlags("tie-filehost", "tie-filehost.toml", `Content-addressed file server
 -----------------------------

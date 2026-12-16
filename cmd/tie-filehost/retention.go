@@ -179,15 +179,29 @@ func (ri *retentionIndex) readLog(b *branch) error {
 }
 
 // branchForLocked is the branch an entry is recorded on: where it already is,
-// else the branch holding the blob. nil when the blob is nowhere online.
+// as long as that branch still holds the blob, else the branch that does. A
+// blob moved to another disk (tie-filehost drain) therefore takes its record
+// along on the next write or compaction. A blob that is on no online branch
+// (quarantined, awaiting healing) keeps its record where it was, so a healed
+// blob still has its expiry. nil when there is no such place.
 func (ri *retentionIndex) branchForLocked(hash string) *branch {
-	if b := ri.where[hash]; b != nil && b.online {
-		return b
+	was := ri.where[hash]
+	if was != nil && !was.online {
+		was = nil
+	}
+	if was != nil {
+		if p, err := PathFromHash(was.path, hash); err == nil {
+			if _, err := os.Stat(p); err == nil {
+				return was
+			}
+		}
 	}
 	if ri.branchOf != nil {
-		return ri.branchOf(hash)
+		if b := ri.branchOf(hash); b != nil {
+			return b
+		}
 	}
-	return nil
+	return was
 }
 
 // appendLocked writes one record to a branch log and syncs it.
