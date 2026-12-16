@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/uidbz/tie/metadata"
@@ -59,6 +60,12 @@ func startReaper(interval time.Duration, dryRun bool, srv *server) {
 func (srv *server) reapOnce(now int64, dryRun bool) (deleted, kept int) {
 	if off := srv.offlineBranches(); len(off) > 0 {
 		slog.Warn("reaper skipped: branches are offline", "branches", off)
+		return 0, 0
+	}
+	// The same reasoning holds for a directory manifest the scrub found corrupt
+	// and quarantined: until it is healed, its children have no protector.
+	if held := srv.unhealedManifests(); len(held) > 0 {
+		slog.Warn("reaper skipped: corrupt directory manifests are quarantined and not yet healed", "manifests", held)
 		return 0, 0
 	}
 	passStart := time.Now()
@@ -240,7 +247,7 @@ func listBlobs(root string) []string {
 			return nil
 		}
 		if d.IsDir() {
-			return nil
+			return skipReservedDir(root, path, d)
 		}
 		if name := d.Name(); metadata.IsHexHash(name) {
 			hashes = append(hashes, name)
@@ -259,7 +266,7 @@ func listBlobsModifiedSince(root string, since time.Time) []string {
 			return nil
 		}
 		if d.IsDir() {
-			return nil
+			return skipReservedDir(root, path, d)
 		}
 		name := d.Name()
 		if !metadata.IsHexHash(name) {
@@ -271,6 +278,16 @@ func listBlobsModifiedSince(root string, since time.Time) []string {
 		return nil
 	})
 	return hashes
+}
+
+// skipReservedDir keeps a shard walk out of the filehost's own dot-directories
+// at a branch root (.quarantine and the like): what is in them is not stored
+// content, even when the file names are hashes.
+func skipReservedDir(root, path string, d fs.DirEntry) error {
+	if path != root && strings.HasPrefix(d.Name(), ".") {
+		return fs.SkipDir
+	}
+	return nil
 }
 
 // markReferences protects every blob reachable from hash via directory

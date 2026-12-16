@@ -49,6 +49,21 @@ type BranchStats struct {
 	Blobs     int64  `json:"blobs"`
 	BlobBytes int64  `json:"blob_bytes"`
 	ScannedAt string `json:"scanned_at,omitempty"`
+	// Quarantined counts blobs the scrub found corrupt and moved aside.
+	Quarantined int `json:"quarantined"`
+	// Scrub is the branch's scrub progress (nil when scrubbing is off).
+	Scrub *ScrubStats `json:"scrub,omitempty"`
+}
+
+// ScrubStats is one branch's scrub progress.
+type ScrubStats struct {
+	PassStarted  string `json:"pass_started,omitempty"`
+	Cursor       string `json:"cursor,omitempty"`
+	Complete     bool   `json:"complete"`
+	LastComplete string `json:"last_complete,omitempty"`
+	Checked      int64  `json:"checked"`
+	Corrupt      int64  `json:"corrupt"`
+	Unreadable   int64  `json:"unreadable"`
 }
 
 // ReaperStats describes the expired-blob reaper.
@@ -62,6 +77,9 @@ type ReaperStats struct {
 	LastRemoved int      `json:"last_removed"`
 	LastKept    int      `json:"last_kept"`
 	SkippedFor  []string `json:"skipped_for,omitempty"`
+	// HeldBy lists quarantined, unhealed directory manifests (store:hash)
+	// that keep the reaper from sweeping.
+	HeldBy []string `json:"held_by,omitempty"`
 }
 
 // CacheStats describes the filehost's read cache.

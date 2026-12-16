@@ -129,6 +129,8 @@ type server struct {
 	cache *blobCache
 	// stats is what /-/admin/stats reports beyond the stores themselves.
 	stats serverStats
+	// scrub re-verifies stored bytes (nil when ScrubInterval is unset).
+	scrub *scrubber
 }
 
 // initStores builds the store set from config. When BlobPaths is empty it

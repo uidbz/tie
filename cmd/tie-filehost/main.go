@@ -60,6 +60,15 @@ type FilehostConfig struct {
 	// retention index and DefaultRetention, so dedup is per-store. A store may
 	// spread over several disks with [[BlobPaths.Branches]] (ADR 0003).
 	BlobPaths []BlobPathConfig
+	// ScrubInterval is how often every blob is re-read and checked against
+	// its content address, as a Go duration measured from the start of the
+	// previous pass (e.g. "720h" for monthly). Empty or "0" disables the
+	// scrub. A blob that fails is moved to .quarantine/ on its branch.
+	ScrubInterval string
+	// ScrubBandwidthMB caps the scrub's read rate in megabytes per second, so
+	// it does not starve serving. Empty/0 uses the default (20); a negative
+	// value removes the cap.
+	ScrubBandwidthMB float64
 	// UsageScanInterval is how often each branch is walked to recount its
 	// blobs and bytes for /-/admin/stats (uploads and sweeps adjust the counts
 	// in between). Empty uses the default (6h); "0" scans only at start-up.
@@ -491,6 +500,11 @@ set CertFile/KeyFile to serve HTTPS directly.
 		os.Exit(1)
 	}
 
+	scrubInterval, errScrub := parseIntervalDefault(cfg.ScrubInterval, 0)
+	if errScrub != nil {
+		slog.Error("invalid ScrubInterval", "err", errScrub)
+		os.Exit(1)
+	}
 	usageInterval, errUsage := parseIntervalDefault(cfg.UsageScanInterval, defaultUsageScanInterval)
 	if errUsage != nil {
 		slog.Error("invalid UsageScanInterval", "err", errUsage)
@@ -543,6 +557,15 @@ set CertFile/KeyFile to serve HTTPS directly.
 
 	startReaper(reapInterval, cfg.ReapDryRun, srv)
 	startUsageScans(usageInterval, srv)
+	if scrubInterval > 0 {
+		bw := cfg.ScrubBandwidthMB
+		if bw == 0 {
+			bw = defaultScrubBandwidthMB
+		}
+		srv.scrub = newScrubber(srv, scrubInterval, bw)
+		srv.scrub.start()
+		slog.Info("scrub enabled", "interval", scrubInterval, "bandwidthMB", bw)
+	}
 
 	if err := serve(handler, cfg); err != nil {
 		slog.Error("server error", "err", err)

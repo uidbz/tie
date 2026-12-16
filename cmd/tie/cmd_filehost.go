@@ -35,15 +35,17 @@ func cmdFilehostStatus(a *app) *cli.Command {
 		Usage: "Show each store's branches (disks): mode, online state, space and blob counts",
 		Description: "One row per branch, tab-separated (or --format json):\n" +
 			"host, store, branch id, path, mode, online, total bytes, free bytes,\n" +
-			"free percent, min-free bytes, blobs, blob bytes, and the reason a branch\n" +
-			"is offline. Blob counts come from the filehost's periodic usage scan and\n" +
+			"free percent, min-free bytes, blobs, blob bytes, quarantined (corrupt)\n" +
+			"blobs, blobs checked in the current scrub pass, when the last full scrub\n" +
+			"pass finished, and the reason a branch is offline. Blob counts come from the filehost's periodic usage scan and\n" +
 			"are approximate between scans.\n" +
 			"\n" +
 			"Without --host every configured filehost is asked once per URL and\n" +
 			"account. The account needs Role = \"admin\" on the filehost.\n" +
 			"\n" +
-			"Exit status: 0 all branches online; 1 a branch is offline (the reaper is\n" +
-			"paused until it is back) or a store's dir index is still being built;\n" +
+			"Exit status: 0 all clear; 1 a branch is offline (the reaper is paused\n" +
+			"until it is back), a branch holds quarantined (corrupt) blobs, the reaper\n" +
+			"is held by an unhealed manifest, or a store's dir index is still being built;\n" +
 			"4 a filehost could not be reached or refused the request.",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "host", Usage: "Ask only this configured filehost ([FileHosts.<name>])"},
@@ -54,7 +56,8 @@ func cmdFilehostStatus(a *app) *cli.Command {
 				return exitError{code: exitUsage, msg: err.Error()}
 			}
 			o, err := a.outFor(cmd, "host", "store", "branch", "path", "mode", "online",
-				"total_bytes", "free_bytes", "free_percent", "min_free_bytes", "blobs", "blob_bytes", "offline_reason")
+				"total_bytes", "free_bytes", "free_percent", "min_free_bytes", "blobs", "blob_bytes",
+				"quarantined", "scrub_checked", "scrub_last_complete", "offline_reason")
 			if err != nil {
 				return err
 			}
@@ -70,6 +73,10 @@ func cmdFilehostStatus(a *app) *cli.Command {
 				if st.Reaper.Enabled && len(st.Reaper.SkippedFor) > 0 {
 					fmt.Fprintf(os.Stderr, "tie filehost status: %s: the reaper's last pass was skipped: branches offline %v\n", name, st.Reaper.SkippedFor)
 				}
+				if len(st.Reaper.HeldBy) > 0 {
+					problems++
+					fmt.Fprintf(os.Stderr, "tie filehost status: %s: the reaper is held: corrupt directory manifests await healing %v\n", name, st.Reaper.HeldBy)
+				}
 				for _, s := range st.Stores {
 					if !s.DirIndexReady {
 						problems++
@@ -79,14 +86,23 @@ func cmdFilehostStatus(a *app) *cli.Command {
 						if !b.Online {
 							problems++
 						}
+						if b.Quarantined > 0 {
+							problems++
+							fmt.Fprintf(os.Stderr, "tie filehost status: %s: branch %s: %d corrupt %s in quarantine (heal with tie sync-blobs from a backup, then remove them)\n",
+								name, b.Path, b.Quarantined, plural(b.Quarantined, "blob", "blobs"))
+						}
 						pct := ""
 						if b.SpaceKnown {
 							pct = strconv.FormatFloat(b.FreeFraction*100, 'f', 1, 64)
 						}
+						checked, last := "", ""
+						if b.Scrub != nil {
+							checked, last = strconv.FormatInt(b.Scrub.Checked, 10), b.Scrub.LastComplete
+						}
 						o.row(name, s.Name, b.ID, b.Path, b.Mode, strconv.FormatBool(b.Online),
 							strconv.FormatUint(b.TotalBytes, 10), strconv.FormatUint(b.FreeBytes, 10), pct,
 							strconv.FormatUint(b.MinFreeBytes, 10), strconv.FormatInt(b.Blobs, 10),
-							strconv.FormatInt(b.BlobBytes, 10), b.OfflineReason)
+							strconv.FormatInt(b.BlobBytes, 10), strconv.Itoa(b.Quarantined), checked, last, b.OfflineReason)
 					}
 				}
 			}

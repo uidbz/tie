@@ -55,7 +55,7 @@ func (b *branch) scanUsage() {
 			return nil // a shard removed mid-walk by the reaper
 		}
 		if d.IsDir() {
-			return nil
+			return skipReservedDir(b.path, path, d)
 		}
 		if !metadata.IsHexHash(d.Name()) {
 			return nil

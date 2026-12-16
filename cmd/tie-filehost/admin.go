@@ -83,6 +83,21 @@ type branchStatsReply struct {
 	Blobs     int64  `json:"blobs"`
 	BlobBytes int64  `json:"blob_bytes"`
 	ScannedAt string `json:"scanned_at,omitempty"`
+	// Quarantined counts the blobs the scrub moved to .quarantine/ (healed
+	// or not; an operator removes them).
+	Quarantined int `json:"quarantined"`
+	// Scrub is the branch's scrub progress (absent when scrubbing is off).
+	Scrub *scrubStatsReply `json:"scrub,omitempty"`
+}
+
+type scrubStatsReply struct {
+	PassStarted  string `json:"pass_started,omitempty"`
+	Cursor       string `json:"cursor,omitempty"`
+	Complete     bool   `json:"complete"`
+	LastComplete string `json:"last_complete,omitempty"`
+	Checked      int64  `json:"checked"`
+	Corrupt      int64  `json:"corrupt"`
+	Unreadable   int64  `json:"unreadable"`
 }
 
 type reaperStatsReply struct {
@@ -97,6 +112,9 @@ type reaperStatsReply struct {
 	LastKept    int    `json:"last_kept"`
 	// SkippedFor lists the offline branches that made the last pass a no-op.
 	SkippedFor []string `json:"skipped_for,omitempty"`
+	// HeldBy lists quarantined, unhealed directory manifests (store:hash);
+	// the reaper does not sweep while there are any.
+	HeldBy []string `json:"held_by,omitempty"`
 }
 
 type cacheStatsReply struct {
@@ -148,6 +166,16 @@ func (s *server) adminStats(now time.Time) adminStatsReply {
 				br.ScannedAt = rfc3339(time.Unix(at, 0))
 			}
 			if b.online {
+				br.Quarantined = len(quarantined(b))
+			}
+			if s.scrub != nil && b.online {
+				ss := s.scrub.snapshot(b)
+				br.Scrub = &scrubStatsReply{
+					PassStarted: rfc3339(ss.PassStarted), Cursor: ss.Cursor, Complete: ss.Complete,
+					LastComplete: rfc3339(ss.LastComplete), Checked: ss.Checked, Corrupt: ss.Corrupt, Unreadable: ss.Unreadable,
+				}
+			}
+			if b.online {
 				if sp, err := statDisk(b.path); err == nil && sp.known {
 					br.SpaceKnown = true
 					br.TotalBytes, br.FreeBytes = sp.total, sp.free
@@ -174,6 +202,7 @@ func (s *server) adminStats(now time.Time) adminStatsReply {
 		SkippedFor:  last.skippedBranches,
 	}
 	s.stats.mu.Unlock()
+	rep.Reaper.HeldBy = s.unhealedManifests()
 
 	if s.cache != nil {
 		bytes, entries := s.cache.dc.Stats()
