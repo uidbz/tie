@@ -15,13 +15,19 @@ import (
 )
 
 // Role is an access tier. Roles are totally ordered (RoleNone < RoleRead <
-// RoleWrite) and a higher role subsumes every lower one: write implies read.
+// RoleWrite < RoleAdmin) and a higher role subsumes every lower one: write
+// implies read, admin implies write. Compare roles with >=, never ==, so a
+// higher tier keeps every right of the ones below it.
 type Role int
 
 const (
 	RoleNone Role = iota
 	RoleRead
 	RoleWrite
+	// RoleAdmin may manage a server (the filehost's /-/admin/ routes: disk
+	// branches, stats, backup jobs) on top of everything a writer may do. It is
+	// granted only to a named account, never to anonymous requests.
+	RoleAdmin
 )
 
 // Access classifies a request by the tier it requires.
@@ -30,6 +36,7 @@ type Access int
 const (
 	AccessRead Access = iota
 	AccessWrite
+	AccessAdmin
 )
 
 // Allows reports whether a role is sufficient for an access level.
@@ -39,21 +46,42 @@ func (r Role) Allows(a Access) bool {
 		return r >= RoleRead
 	case AccessWrite:
 		return r >= RoleWrite
+	case AccessAdmin:
+		return r >= RoleAdmin
 	default:
 		return false
 	}
 }
 
+// String names a role the way the config spells it.
+func (r Role) String() string {
+	switch r {
+	case RoleNone:
+		return "none"
+	case RoleRead:
+		return "read"
+	case RoleWrite:
+		return "write"
+	case RoleAdmin:
+		return "admin"
+	default:
+		return fmt.Sprintf("Role(%d)", int(r))
+	}
+}
+
 // ParseUserRole parses a per-user Role config value. An empty string defaults to
-// RoleWrite so accounts predating roles keep full read+write access.
+// RoleWrite so accounts predating roles keep full read+write access; "admin" is
+// opt-in only.
 func ParseUserRole(s string) (Role, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", "write", "readwrite", "rw":
 		return RoleWrite, nil
 	case "read", "readonly", "ro":
 		return RoleRead, nil
+	case "admin":
+		return RoleAdmin, nil
 	default:
-		return RoleNone, fmt.Errorf("auth: invalid user role %q (want \"read\" or \"write\")", s)
+		return RoleNone, fmt.Errorf("auth: invalid user role %q (want \"read\", \"write\" or \"admin\")", s)
 	}
 }
 
@@ -70,6 +98,9 @@ func ParseAnonAccess(s string, def Role) (Role, error) {
 		return RoleRead, nil
 	case "write", "readwrite", "rw":
 		return RoleWrite, nil
+	case "admin":
+		// Fail-safe: managing a server must always take a named account.
+		return RoleNone, fmt.Errorf("auth: AnonymousAccess cannot be \"admin\"; give an account Role = \"admin\" instead")
 	default:
 		return RoleNone, fmt.Errorf("auth: invalid AnonymousAccess %q (want \"none\", \"read\" or \"write\")", s)
 	}

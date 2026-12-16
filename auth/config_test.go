@@ -70,8 +70,15 @@ func TestBuildStoreParsesAnonymousAccess(t *testing.T) {
 
 // TestBuildStoreRejectsBadRole keeps role parsing in one place.
 func TestBuildStoreRejectsBadRole(t *testing.T) {
-	if _, err := BuildStore([]UserConfig{{Username: "ops", Password: "x", Role: "admin"}}, "", RoleNone); err == nil {
+	if _, err := BuildStore([]UserConfig{{Username: "ops", Password: "x", Role: "superuser"}}, "", RoleNone); err == nil {
 		t.Error("an invalid role string was accepted")
+	}
+	admin, err := BuildStore([]UserConfig{{Username: "ops", Password: "x", Role: "admin"}}, "", RoleNone)
+	if err != nil {
+		t.Fatalf("admin role refused: %v", err)
+	}
+	if got := admin.Resolve(basicRequest("ops", "x")); got != RoleAdmin {
+		t.Errorf("admin account resolves to %v, want admin", got)
 	}
 	s, err := BuildStore([]UserConfig{{Username: "ops", Password: "x", Role: "read"}}, "", RoleWrite)
 	if err != nil {

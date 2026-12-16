@@ -51,6 +51,14 @@ func TestEffectiveRoleDowngradesWriters(t *testing.T) {
 	if got := effectiveRole(auth.RoleRead, true); got != auth.RoleRead {
 		t.Errorf("read role = %v, want read", got)
 	}
+	// admin is a higher tier than write: it writes on a writable db and is
+	// downgraded like a writer on a read-only one (a == comparison missed it).
+	if got := effectiveRole(auth.RoleAdmin, true); got != auth.RoleRead {
+		t.Errorf("admin role under read-only db = %v, want read", got)
+	}
+	if got := effectiveRole(auth.RoleAdmin, false); got != auth.RoleAdmin {
+		t.Errorf("admin role under a writable db = %v, want admin", got)
+	}
 }
 
 // TestShareOptionsForEmptyWriterList pins #153: smb's WriteUsers() with no

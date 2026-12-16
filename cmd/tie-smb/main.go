@@ -109,7 +109,7 @@ func applyDirectConfig(tieCfg *client.Config, cfg SMBConfig) {
 // database layer, so the role is downgraded and reported honestly instead
 // (#153).
 func effectiveRole(role auth.Role, readOnly bool) auth.Role {
-	if readOnly && role == auth.RoleWrite {
+	if readOnly && role >= auth.RoleWrite {
 		return auth.RoleRead
 	}
 	return role
@@ -218,14 +218,11 @@ func runSMB(cfg SMBConfig, tieCfg client.Config, tie *client.TieClient) int {
 		}
 		role = effectiveRole(role, tieCfg.ReadOnly)
 		srv.AddUser(u.Username, u.Password)
-		if role == auth.RoleWrite {
+		// >= rather than ==: an admin account (a higher tier) writes too.
+		if role >= auth.RoleWrite {
 			writeUsers = append(writeUsers, u.Username)
 		}
-		roleName := "read"
-		if role == auth.RoleWrite {
-			roleName = "write"
-		}
-		slog.Info("user", "name", u.Username, "role", roleName)
+		slog.Info("user", "name", u.Username, "role", role.String())
 	}
 	// Non-writers get a read-only connection: the server refuses their
 	// writes before they reach the filesystem. An empty writer list exports

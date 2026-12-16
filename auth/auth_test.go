@@ -18,6 +18,12 @@ func TestRoleAllows(t *testing.T) {
 		{RoleRead, AccessWrite, false},
 		{RoleWrite, AccessRead, true},
 		{RoleWrite, AccessWrite, true},
+		{RoleWrite, AccessAdmin, false},
+		{RoleRead, AccessAdmin, false},
+		{RoleNone, AccessAdmin, false},
+		{RoleAdmin, AccessRead, true},
+		{RoleAdmin, AccessWrite, true},
+		{RoleAdmin, AccessAdmin, true},
 	}
 	for _, c := range cases {
 		if got := c.role.Allows(c.access); got != c.want {
@@ -35,6 +41,8 @@ func TestParseUserRole(t *testing.T) {
 		{"", RoleWrite, false},
 		{"write", RoleWrite, false},
 		{"readwrite", RoleWrite, false},
+		{"admin", RoleAdmin, false},
+		{" Admin ", RoleAdmin, false},
 		{"read", RoleRead, false},
 		{"readonly", RoleRead, false},
 		{" READ ", RoleRead, false},
@@ -65,6 +73,8 @@ func TestParseAnonAccess(t *testing.T) {
 		{"read", RoleNone, RoleRead, false},
 		{"write", RoleNone, RoleWrite, false},
 		{"bogus", RoleWrite, RoleNone, true},
+		// Anonymous requests can never manage a server.
+		{"admin", RoleWrite, RoleNone, true},
 	}
 	for _, c := range cases {
 		got, err := ParseAnonAccess(c.in, c.def)
