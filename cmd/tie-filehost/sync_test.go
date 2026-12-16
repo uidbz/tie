@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -241,9 +242,44 @@ func TestSyncIdempotent(t *testing.T) {
 	}
 }
 
-// A blob the source lists but reaps before the fetch arrives is a clean error
-// wrapping fhclient.ErrNotFound — the run stops with what it already pushed
-// reported, and nothing panics.
+// TestSyncSkipsRotAtTheSource: a source blob whose bytes no longer match its
+// address is refused by the target (422) — rot never propagates to a backup —
+// and the run copies everything after it instead of stalling there, then
+// reports the skip as an error wrapping fhclient.ErrChecksumMismatch.
+func TestSyncSkipsRotAtTheSource(t *testing.T) {
+	src := newTestServer(t)
+	var hashes []string
+	for i := range 3 {
+		body, hash := makeBlob(t, fmt.Sprintf("rot-%d", i))
+		syncUpload(t, src.hs.URL, "", "", body, hash)
+		hashes = append(hashes, hash)
+	}
+	slices.Sort(hashes)
+	p, err := PathFromHash(src.st.primaryPath(), hashes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(p)
+	data[0] ^= 0xff
+	os.WriteFile(p, data, 0644)
+
+	dURL := dstURL(t)
+	s, dstC := syncClients(src.hs.URL, dURL, "")
+	sum, err := synclib.Sync(context.Background(), s, dstC, synclib.Options{})
+	if !errors.Is(err, fhclient.ErrChecksumMismatch) || !errors.Is(err, synclib.ErrIncomplete) {
+		t.Fatalf("sync over a rotten source blob = %v, want ErrIncomplete wrapping ErrChecksumMismatch", err)
+	}
+	if sum.Pushed != 2 || len(sum.Failed) != 1 || sum.Failed[0].Hash != hashes[0] {
+		t.Errorf("summary = %+v, want 2 pushed and the rotten one failed", sum)
+	}
+	if keys := storeKeys(t, dURL, "default"); !slices.Equal(keys, hashes[1:]) {
+		t.Errorf("target keys = %v, want %v (and never the rotten blob)", keys, hashes[1:])
+	}
+}
+
+// A blob the source lists but reaps before the fetch arrives is skipped and
+// reported as an error wrapping fhclient.ErrNotFound — the rest of the run
+// still lands, and nothing panics.
 func TestSyncSourceVanishesMidSync(t *testing.T) {
 	src := newTestServer(t)
 	var hashes []string

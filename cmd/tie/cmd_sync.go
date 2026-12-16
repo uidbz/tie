@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/uidbz/tie/client"
@@ -23,8 +25,15 @@ func cmdSyncBlobs(a *app) *cli.Command {
 			"(POST /-/has, in --batch-sized groups), and uploads only the difference\n" +
 			"through the ordinary PUT /upload/{hash} path, in ascending hash order.\n" +
 			"The listing is point-in-time: run it periodically, not as a daemon — a blob\n" +
-			"added to the source while paging is caught next round, and one reaped\n" +
-			"mid-run fails the run with a clean 'vanished' error.\n" +
+			"added to the source while paging is caught next round. A blob reaped from\n" +
+			"the source mid-run, or whose bytes at the source no longer match its\n" +
+			"address (rot the source's scrub has not quarantined yet; the target\n" +
+			"refuses it, so rot never reaches a backup), is skipped and named on\n" +
+			"stderr; the rest of the run still lands and the command exits 1.\n" +
+			"\n" +
+			"Run in reverse — --from <backup> --to <primary> — it heals the primary:\n" +
+			"a blob the primary's scrub quarantined is missing there, so it is\n" +
+			"copied back from the backup, re-verified on upload.\n" +
 			"\n" +
 			"Retention is carried over explicitly (the ADR requires it): each pushed\n" +
 			"blob's expiry is read from the source and sent as the upload's\n" +
@@ -85,11 +94,20 @@ func cmdSyncBlobs(a *app) *cli.Command {
 				src := client.FileHostClient(hostOf(cmd.String("from"), name, cmd.String("from-user"), cmd.String("from-password")))
 				dst := client.FileHostClient(hostOf(cmd.String("to"), name, cmd.String("to-user"), cmd.String("to-password")))
 				sum, err := synclib.Sync(ctx, src, dst, synclib.Options{Batch: batch, DryRun: dryRun})
+				for _, f := range sum.Failed {
+					fmt.Fprintf(os.Stderr, "tie sync-blobs: skipped %s: %v\n", f.Hash, f.Err)
+				}
 				if err != nil {
 					// A partial run is still a run: report what landed before
 					// the failure, then fail. A retried sync re-diffs from
 					// scratch, so pushed blobs are never counted twice.
 					printSyncLine(dryRun, sum)
+					if errors.Is(err, synclib.ErrIncomplete) {
+						// Everything else landed; only the listed blobs are
+						// missing (rotten or reaped at the source). Exit 1, not
+						// 4: a finding, not an outage.
+						return exitError{code: exitProblems, msg: err.Error()}
+					}
 					return operationalError("%v", err)
 				}
 				printSyncLine(dryRun, sum)

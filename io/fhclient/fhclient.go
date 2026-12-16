@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -275,11 +276,20 @@ func (c *Client) PutContext(ctx context.Context, hash string, body io.Reader, si
 	if err != nil {
 		return "", err
 	}
+	if resp.StatusCode == http.StatusUnprocessableEntity {
+		return "", fmt.Errorf("filehost upload %s: %s: %w", hash, resp.Status, ErrChecksumMismatch)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("filehost upload %s: %s: %s", hash, resp.Status, strings.TrimSpace(string(answer)))
 	}
 	return strings.TrimSpace(string(answer)), nil
 }
+
+// ErrChecksumMismatch is wrapped by PutContext when the filehost refused an
+// upload because the body does not hash to the claimed address (422): the
+// bytes are not what their address says, whether damaged in transit or rotten
+// at their source.
+var ErrChecksumMismatch = errors.New("the body does not hash to its content address")
 
 // progressSink discards the progress writer's errors. Upload progress is
 // cosmetic, and the total written can legitimately exceed a bar sized from file

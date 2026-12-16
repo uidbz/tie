@@ -63,7 +63,23 @@ type Summary struct {
 	Pushed int
 	// Bytes is the blob size pushed, or the size a dry run planned to push.
 	Bytes int64
+	// Failed lists blobs that could not be copied but did not stop the run:
+	// the source's bytes no longer match their address (rot the source's
+	// scrub has not quarantined yet), or the source reaped the blob between
+	// listing and fetching it. Sync returns an error when this is non-empty,
+	// after copying everything else.
+	Failed []Failure
 }
+
+// Failure is one blob a run skipped, and why.
+type Failure struct {
+	Hash string
+	Err  error
+}
+
+// ErrIncomplete is wrapped by Sync's error when the run finished but skipped
+// blobs (Summary.Failed).
+var ErrIncomplete = errors.New("synclib: some blobs could not be copied")
 
 // Sync makes the target hold every blob the source's store holds. src and dst
 // are fhclient clients for the two filehosts (with credentials in their
@@ -132,6 +148,14 @@ func Sync(ctx context.Context, src, dst *fhclient.Client, opts Options) (Summary
 				}
 				n, err := push(ctx, src, dst, store, hash, now)
 				if err != nil {
+					// One bad or vanished blob must not stall a backup of
+					// everything after it in hash order: note it and go on.
+					// Anything else (the target refusing, the network) still
+					// ends the run.
+					if errors.Is(err, fhclient.ErrChecksumMismatch) || errors.Is(err, fhclient.ErrNotFound) {
+						sum.Failed = append(sum.Failed, Failure{Hash: hash, Err: err})
+						continue
+					}
 					return sum, err
 				}
 				sum.Missing++
@@ -140,6 +164,11 @@ func Sync(ctx context.Context, src, dst *fhclient.Client, opts Options) (Summary
 			}
 		}
 		if page.Next == "" {
+			if len(sum.Failed) > 0 {
+				// Wrap the first cause too, so callers can still tell a reaper
+				// race (fhclient.ErrNotFound) from rot (ErrChecksumMismatch).
+				return sum, fmt.Errorf("%w: %d skipped (first: %s: %w)", ErrIncomplete, len(sum.Failed), sum.Failed[0].Hash, sum.Failed[0].Err)
+			}
 			return sum, nil
 		}
 		if page.Next == cursor { // defensive: a non-advancing cursor would hang
