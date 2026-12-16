@@ -145,10 +145,3 @@ func (w *headWriter) Write(p []byte) (int, error) {
 }
 
 func (w *headWriter) done() []byte { return w.buf[:w.n] }
-
-// isDirBlobAt reports whether an already-stored blob is a directory manifest
-// (the dedup fast path: the bytes are on disk, the index may not know yet).
-func isDirBlobAt(st *blobStore, hash string) bool {
-	c, ok := st.locate(hash)
-	return ok && isDirBlob(c.path)
-}

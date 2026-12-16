@@ -98,10 +98,8 @@ func TestScrubQuarantinesRotAndKeepsTheRest(t *testing.T) {
 // over a large store is not started over each time.
 func TestScrubResumesWhereItStopped(t *testing.T) {
 	srv, st, _ := multiStore(t, 1, "")
-	var hashes []string
 	for i := range 5 {
-		h, _ := put(t, st, []byte(strings.Repeat("x", i+1)))
-		hashes = append(hashes, h)
+		put(t, st, []byte(strings.Repeat("x", i+1)))
 	}
 	keys, _, _ := listKeysAfter(st.branches[0].path, "", 10)
 	b := st.branches[0]
