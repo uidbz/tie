@@ -172,6 +172,7 @@ Configuration (server settings and user accounts) is read from a TOML file.
 		// Identify the running build without speaking the protocol:
 		// curl -s http://<host>:1161/-/version
 		ws.HandleVersion("tie-triplestore")
+		ws.HandleAdminStats("tie-triplestore")
 	}
 
 	if err := ws.ListenAndServe(routes); err != nil {

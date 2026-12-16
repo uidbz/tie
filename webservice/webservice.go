@@ -16,8 +16,10 @@ import (
 	"regexp"
 	"runtime/debug"
 	"syscall"
+	"time"
 
 	"github.com/uidbz/tie/auth"
+	"github.com/uidbz/tie/internal/procstats"
 	"github.com/uidbz/tie/metadata"
 	"github.com/uidbz/tie/tiedb"
 	"github.com/uidbz/tie/version"
@@ -182,6 +184,55 @@ func (ws *Webservice) HandleVersion(serverName string) {
 		h = ws.Config.Auth.RequireAuthenticated(h)
 	}
 	ws.mux.HandleFunc("GET /-/version", h)
+}
+
+// AdminStatsReply is the triplestore's GET /-/admin/stats body: the process
+// and every loaded collection. Fields are only ever added.
+type AdminStatsReply struct {
+	Server   string            `json:"server"`
+	Time     string            `json:"time"`
+	Process  procstats.Process `json:"process"`
+	Requests AdminRequestStats `json:"requests"`
+	// Collections lists the collections loaded since start-up (collections
+	// load on first use; one never opened is not listed).
+	Collections []tiedb.CollectionStats `json:"collections"`
+}
+
+// AdminRequestStats describes request concurrency.
+type AdminRequestStats struct {
+	// MaxConcurrent is the MaxConcurrentRequests ceiling (0 = unbounded).
+	MaxConcurrent int `json:"max_concurrent"`
+	// InFlight is how many requests hold a slot right now (only counted when
+	// there is a ceiling).
+	InFlight int `json:"in_flight"`
+}
+
+// HandleAdminStats registers GET /-/admin/stats, the read-only state an admin
+// view polls: process memory and uptime, request concurrency, and per loaded
+// collection its entry and record counts, file size, free slots, write queue
+// and caches (tiedb.CollectionStats). It needs the admin role: it names every
+// collection. Reading it takes no collection lock longer than a counter read.
+func (ws *Webservice) HandleAdminStats(serverName string) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		rep := AdminStatsReply{
+			Server:      serverName,
+			Time:        time.Now().UTC().Format(time.RFC3339),
+			Process:     procstats.Snapshot(serverName),
+			Requests:    AdminRequestStats{MaxConcurrent: cap(ws.sem), InFlight: len(ws.sem)},
+			Collections: ws.db.CollectionStats(),
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			slog.Error("admin stats endpoint: writing reply", "err", err)
+		}
+	}
+	if ws.Config.Auth != nil {
+		h = ws.Config.Auth.Require(auth.AccessAdmin, h)
+	}
+	ws.mux.HandleFunc("GET /-/admin/stats", h)
 }
 
 // ListenAndServe serves the API until the process is asked to stop. It returns

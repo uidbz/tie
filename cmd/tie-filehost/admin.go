@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/uidbz/tie/internal/procstats"
 )
 
 // serverStats is the filehost's running state that is not part of a store:
@@ -46,11 +48,12 @@ func (s *serverStats) recordReap(start, finish time.Time, removed, kept int, off
 
 // adminStatsReply is the GET /-/admin/stats body.
 type adminStatsReply struct {
-	Server string            `json:"server"`
-	Time   string            `json:"time"`
-	Stores []storeStatsReply `json:"stores"`
-	Reaper reaperStatsReply  `json:"reaper"`
-	Cache  *cacheStatsReply  `json:"cache,omitempty"`
+	Server  string            `json:"server"`
+	Time    string            `json:"time"`
+	Process procstats.Process `json:"process"`
+	Stores  []storeStatsReply `json:"stores"`
+	Reaper  reaperStatsReply  `json:"reaper"`
+	Cache   *cacheStatsReply  `json:"cache,omitempty"`
 }
 
 type storeStatsReply struct {
@@ -135,7 +138,7 @@ func rfc3339(t time.Time) string {
 // adminStats assembles the reply. It reads only in-memory state and one statfs
 // per branch, so it is cheap enough to poll.
 func (s *server) adminStats(now time.Time) adminStatsReply {
-	rep := adminStatsReply{Server: "tie-filehost", Time: rfc3339(now), Stores: []storeStatsReply{}}
+	rep := adminStatsReply{Server: "tie-filehost", Time: rfc3339(now), Process: procstats.Snapshot("tie-filehost"), Stores: []storeStatsReply{}}
 	for _, st := range s.stores {
 		sr := storeStatsReply{
 			Name:             st.name,

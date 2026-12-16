@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+
+	"github.com/uidbz/tie/version"
 )
 
 // AdminStats is the GET /-/admin/stats reply (ADR 0003): every store, each of
@@ -12,11 +14,26 @@ import (
 // read cache. Fields are only ever added, so an older client ignores what a
 // newer filehost reports.
 type AdminStats struct {
-	Server string       `json:"server"`
-	Time   string       `json:"time"`
-	Stores []StoreStats `json:"stores"`
-	Reaper ReaperStats  `json:"reaper"`
-	Cache  *CacheStats  `json:"cache,omitempty"`
+	Server  string       `json:"server"`
+	Time    string       `json:"time"`
+	Process ProcessStats `json:"process"`
+	Stores  []StoreStats `json:"stores"`
+	Reaper  ReaperStats  `json:"reaper"`
+	Cache   *CacheStats  `json:"cache,omitempty"`
+}
+
+// ProcessStats is the "process" block every tie server's admin stats carry:
+// build, uptime and Go runtime memory.
+type ProcessStats struct {
+	Server         string       `json:"server"`
+	Build          version.Info `json:"build"`
+	Started        string       `json:"started"`
+	UptimeSeconds  int64        `json:"uptime_seconds"`
+	Goroutines     int          `json:"goroutines"`
+	HeapAllocBytes uint64       `json:"heap_alloc_bytes"`
+	HeapSysBytes   uint64       `json:"heap_sys_bytes"`
+	SysBytes       uint64       `json:"sys_bytes"`
+	NumGC          uint32       `json:"num_gc"`
 }
 
 // StoreStats describes one logical store.
