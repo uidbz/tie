@@ -52,6 +52,14 @@ type Share struct {
 	pending map[string]*pendingEntry // canonical path -> staged write
 }
 
+// PendingWrites counts files staged on the share and not yet committed to tie
+// (open for writing, or written and awaiting their close).
+func (s *Share) PendingWrites() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pending)
+}
+
 // NewShare wraps a tiefs.Tree as an SMB filesystem.
 func NewShare(tree *tiefs.Tree) *Share {
 	return &Share{tree: tree, pending: make(map[string]*pendingEntry)}

@@ -74,6 +74,11 @@ type SMBConfig struct {
 	LogFile string
 	// LogLevel is the minimum level emitted: debug, info, warn, error.
 	LogLevel string
+	// StatusListen, when set (e.g. "127.0.0.1:1163"), serves a small HTTP
+	// status endpoint for admin views: GET /-/version and GET /-/admin/stats
+	// (the latter needs a [[Users]] account with Role = "admin"). Plain HTTP;
+	// bind it to localhost or put a TLS proxy in front. Empty disables it.
+	StatusListen string
 	// Users are the accounts allowed to mount the share. SMB has no
 	// anonymous mode here: an empty list refuses every login, so the config
 	// must define at least one user.
@@ -210,6 +215,7 @@ func runSMB(cfg SMBConfig, tieCfg client.Config, tie *client.TieClient) int {
 	srv := smb.New()
 	srv.SetName(cfg.ServerName)
 	writeUsers := make([]string, 0, len(cfg.Users))
+	statusUsers := make([]smbUserStats, 0, len(cfg.Users))
 	for _, u := range cfg.Users {
 		role, errRole := auth.ParseUserRole(u.Role)
 		if errRole != nil {
@@ -223,6 +229,7 @@ func runSMB(cfg SMBConfig, tieCfg client.Config, tie *client.TieClient) int {
 			writeUsers = append(writeUsers, u.Username)
 		}
 		slog.Info("user", "name", u.Username, "role", role.String())
+		statusUsers = append(statusUsers, smbUserStats{Name: u.Username, Role: role.String()})
 	}
 	// Non-writers get a read-only connection: the server refuses their
 	// writes before they reach the filesystem. An empty writer list exports
@@ -230,6 +237,13 @@ func runSMB(cfg SMBConfig, tieCfg client.Config, tie *client.TieClient) int {
 	shareOpts, writerMode := shareOptionsFor(writeUsers)
 	if err := srv.Share(cfg.ShareName, share, shareOpts...); err != nil {
 		slog.Error("exporting share", "share", cfg.ShareName, "err", err)
+		return 1
+	}
+	if _, err := startStatus(&statusInfo{
+		cfg: cfg, readOnly: tieCfg.ReadOnly, users: statusUsers,
+		tripleStore: tie.Target(), fileHost: host.URL, share: share, tree: tree,
+	}); err != nil {
+		slog.Error("starting the status listener", "addr", cfg.StatusListen, "err", err)
 		return 1
 	}
 

@@ -93,6 +93,13 @@ cd test-env
   **Keep the filehost dumb**: scheduling, healing, backup and UI live outside
   it (commands, timers, clients); it never rewrites its own config. Operator
   guide: `docs/filehost-admin.md`.
+- **Admin stats endpoints (read-only, admin role).** Filehost, triplestore and
+  tie-smb each answer `GET /-/admin/stats`; every reply carries the same
+  `process` block (`internal/procstats`: build, uptime, memory). Triplestore:
+  `webservice.HandleAdminStats` → `tiedb.TieTree.CollectionStats` (counters
+  only, no I/O). tie-smb: opt-in `StatusListen` (`cmd/tie-smb/status.go`). The
+  runner's `/api/*` reads are already public JSON. tie-gui's admin app
+  (`tieapps/admin`) reads all of them.
 - Triplestore config keys: `ListenOn`, `Insecure`, `DbPath`, `CertFile`/`KeyFile`,
   `LogFile`/`LogLevel`, `MaxConcurrentRequests` (0 = unbounded),
   `LoadMemoryLimitMB`, `MaxRequestBytesMB` (a larger body is answered 413),

@@ -56,11 +56,18 @@ Verify = false
 LogFile = ""
 LogLevel = "info"
 
+# Optional status endpoint for admin views (e.g. tie-browser's admin app):
+# plain HTTP serving GET /-/version (any account below) and GET /-/admin/stats
+# (an account with Role = "admin": share, users, targets, blob cache, pending
+# and spooled writes, process memory and uptime). Bind it to localhost or put a
+# TLS proxy in front. Empty (the default) disables it.
+# StatusListen = "127.0.0.1:1163"
+
 # ---------------------------------------------------------------------------
 # Accounts (SMB / NTLMv2). At least one [[Users]] entry is required: this
 # server has no anonymous mode. Role "write" may create, modify, rename and
 # delete under files/ and edit tags under tags/; Role "read" gets a
-# read-only mount. Passwords are plaintext - keep this file readable only by
+# read-only mount; Role "admin" is write plus the StatusListen stats. Passwords are plaintext - keep this file readable only by
 # the server's user (chmod 600).
 
 [[Users]]

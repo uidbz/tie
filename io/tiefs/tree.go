@@ -37,6 +37,29 @@ type Store struct {
 	gid      uint32          // owner gid for all files
 }
 
+// CacheStats reports the blob cache's current size and entry count (an admin
+// view's numbers; zero when the cache could not be created).
+func (s *Store) CacheStats() (bytes int64, entries int) {
+	if s.cache == nil || s.cache.dc == nil {
+		return 0, 0
+	}
+	return s.cache.dc.Stats()
+}
+
+// Spooled counts the files kept in the spool directory: writes whose commit
+// to tie failed and whose bytes were saved rather than lost. Non-zero means an
+// operator has something to recover.
+func (s *Store) Spooled() int {
+	ents, err := os.ReadDir(s.spoolDir)
+	if err != nil {
+		return 0
+	}
+	return len(ents)
+}
+
+// SpoolDir is where failed commits are kept (see Spooled).
+func (s *Store) SpoolDir() string { return s.spoolDir }
+
 // NewStore builds a store reading blobs from host. cacheSizeGB is the on-disk
 // LRU budget; verify controls hash-checking of downloaded bytes.
 func NewStore(host client.FileHost, cacheSizeGB int, verify bool) *Store {

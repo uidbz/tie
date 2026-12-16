@@ -39,6 +39,18 @@ to follow semantic versioning.
 - **`admin` role** (`Role = "admin"`), above `write`. Needed for
   `/-/admin/`; `AnonymousAccess` refuses `"admin"`. `tie-smb` treats it as a
   writer (it compared roles with `==`).
+- **Triplestore `GET /-/admin/stats`** (admin role): per loaded collection
+  its interned entries, record-file size, live records and free slots (or the
+  exact triple count in memory mode), write-queue backlog, triple cache and
+  search-cache use, and any sticky I/O error; plus request concurrency. Read
+  from counters the engine already keeps — no I/O, no index walk
+  (`tiedb.TieTree.CollectionStats`).
+- **tie-smb status endpoint** (`StatusListen`, off by default):
+  `GET /-/version` and `GET /-/admin/stats` (admin role) report the share,
+  users, targets, blob cache, pending and spooled writes.
+- **A `process` block in every admin stats reply** (filehost, triplestore,
+  tie-smb): build, start time, uptime, goroutines and Go memory
+  (`internal/procstats`; `fhclient.ProcessStats`).
 - **Scheduled backup, systemd and OpenRC** (`contrib/backup/tie-blobsync.sh`,
   `contrib/systemd/tie-blobsync.{service,timer}`,
   `contrib/openrc/tie-blobsync`): the backup host pulls from the primary with

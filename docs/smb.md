@@ -276,6 +276,19 @@ so copy tools don't fail.
   CLI — put them in the tie client config (`TieConfig`), not in the SMB
   accounts.
 
+## Status endpoint
+
+Set `StatusListen = "127.0.0.1:1163"` to serve a small HTTP status endpoint
+beside the share, for admin views such as tie-browser's admin app:
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /-/version` | any `[[Users]]` account | `{server, build}` |
+| `GET /-/admin/stats` | an account with `Role = "admin"` | the share (name, listen address, read-only, users and their effective roles), the triplestore and filehost it serves from, the blob cache (budget, bytes, entries), `pending_writes` (files staged, not yet committed), `spooled` (failed commits whose bytes were kept in `spool_dir` — non-zero means something to recover) and the `process` block (build, uptime, memory) every tie server reports |
+
+There is no anonymous access. It is plain HTTP: keep it on localhost, or put
+a TLS proxy in front. Off by default.
+
 ## Limits (v1)
 
 - No SMB 3.1.1, no encryption (pre-3.1.1 dialects sign but do not
