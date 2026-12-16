@@ -49,6 +49,25 @@ sudo rc-service tie-filehost start
 Existing config files are never overwritten, so re-running the installer to
 upgrade binaries is safe.
 
+## Backup job (backup host only)
+
+The installer also lays down `tie-blobsync`, which pulls a primary
+filehost's blobs into the local one with `tie sync-blobs` (see
+[docs/filehost-storage-and-backup.md](../docs/filehost-storage-and-backup.md#backup)).
+It is enabled nowhere by default. On the backup host, fill in
+`/etc/tie/blobsync.conf` (mode 0600; from `backup/blobsync.conf.example`), then:
+
+```
+# systemd: oneshot service + timer (every six hours)
+sudo systemctl enable --now tie-blobsync.timer
+
+# OpenRC has no timers: a supervised loop, TIE_SYNC_INTERVAL apart
+sudo rc-update add tie-blobsync default && sudo rc-service tie-blobsync start
+
+# or cron on any init, as the tie user
+30 */6 * * *  /usr/local/lib/tie/tie-blobsync.sh >>/var/log/tie/tie-blobsync.log 2>&1
+```
+
 ## Layout
 
 | Path                        | Purpose                                  |

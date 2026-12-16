@@ -8,3 +8,4 @@ the options weighed, and the consequences.
 | --- | --- | --- |
 | [0001](0001-triplestore-replication.md) | Triplestore replication across instances | Proposed |
 | [0002](0002-resumable-uploads.md) | Resumable uploads for large blobs | Proposed |
+| [0003](0003-filehost-pooling-admin-backup.md) | Filehost disk pooling, integrity and backup — without growing the filehost | Accepted |

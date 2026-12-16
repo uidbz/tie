@@ -26,6 +26,20 @@ ReapInterval = "1h"
 # with data.
 ReapDryRun = false
 
+# Scrub: re-read every blob and check it against its content address, to find
+# bit rot while a good copy still exists on a backup. A blob that fails is
+# moved to .quarantine/ on its disk (it then reads as missing) and is healed by
+# `tie sync-blobs --from <backup> --to <this filehost>`. ScrubInterval is the
+# time from the start of one pass to the next ("720h" = monthly); empty or "0"
+# disables it. ScrubBandwidthMB caps its read rate in MB/s (default 20;
+# negative = no cap). Progress survives restarts.
+# ScrubInterval = "720h"
+# ScrubBandwidthMB = 20
+
+# How often each disk is walked to recount its blobs for /-/admin/stats
+# (uploads and deletes adjust the counts in between). Default "6h".
+# UsageScanInterval = "6h"
+
 # Plain HTTP by default: the expected setup is a personal library on a single
 # PC or a small trusted LAN, bound to localhost. To serve HTTPS directly, set
 # Insecure = false and point CertFile/KeyFile at a cert pair; otherwise put a
@@ -75,22 +89,47 @@ MaxRequestBytesMB = 8192
 # [[Users]]
 # Username = "alice"
 # Password = "secret"
-# Role = "write"   # "write" (upload+download) or "read" (download only)
+# Role = "write"   # "read" (download only), "write" (upload+download), or
+#                  # "admin" (write + GET /-/admin/stats; never anonymous)
 
-# Multi-store setup: one filehost process, several named physical stores (e.g.
-# fast SSD vs bulk HDD). Uploads route to a store by the Tie-Store header
-# (empty targets the store named "default", else the first listed); reads search
-# all stores by hash. Each store keeps its own retention index, so dedup is
-# per-store. DefaultRetention applies to uploads to that store that carry no
-# Tie-Retention header (a Go duration, or "infinite"/empty for permanent).
-# When BlobPaths is set, BlobPath above is ignored.
+# Multi-store setup: one filehost process, several named stores (e.g. fast SSD
+# vs bulk HDD). Uploads route to a store by the Tie-Store header (empty targets
+# the store named "default", else the first listed); reads search all stores by
+# hash. Each store keeps its own retention index, so dedup is per-store.
+# DefaultRetention applies to uploads to that store that carry no Tie-Retention
+# header (a Go duration, or "infinite"/empty for permanent). When BlobPaths is
+# set, BlobPath above is ignored.
 #
 # [[BlobPaths]]
 # Name = "ssd"
 # Path = "/mnt/ssd/blobs"
 # DefaultRetention = "infinite"
 #
+# A store can also spread over several disks ("branches") instead of one Path.
+# Each disk is an independent filesystem: losing one loses only its blobs. New
+# blobs go where Policy says: "pfrd" (default; random, weighted by each disk's
+# free fraction), "mfs" (most free bytes) or "ff" (first listed with room;
+# lets the others spin down). Initialize each disk once, while it is mounted:
+#
+#   tie-filehost init-branch -store hdd /mnt/disk1/blobs
+#
+# and paste the entry it prints. A disk whose .tie-branch file is missing (not
+# mounted) is offline: never written, and the reaper pauses until it is back.
+# Mode is "rw" (default), "nc" (no new blobs: the first step of retiring a
+# disk, see `tie-filehost drain`) or "ro" (no new blobs, nothing deleted).
+# MinFreeSpace keeps a floor free on the disk ("50GB", "512MiB", "5%").
+#
 # [[BlobPaths]]
 # Name = "hdd"
-# Path = "/mnt/hdd/blobs"
 # DefaultRetention = "8760h"
+# Policy = "pfrd"
+#
+#   [[BlobPaths.Branches]]
+#   Path = "/mnt/disk1/blobs"
+#   ID   = "<printed by init-branch>"
+#   MinFreeSpace = "50GB"
+#
+#   [[BlobPaths.Branches]]
+#   Path = "/mnt/disk2/blobs"
+#   ID   = "<printed by init-branch>"
+#   Mode = "rw"

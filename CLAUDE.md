@@ -10,7 +10,7 @@ mounts collections as a FUSE filesystem.
 |----------------------|------|
 | `cmd/tie/`           | CLI. One file per command group (`cmd_triple.go`, `cmd_tag.go`, `cmd_verify.go`, `cmd_repair.go`, …); `app.go` assembles the command tree, `format.go` the `--format` output, `progress.go` the only TTY-gated progress sink. |
 | `cmd/tie-triplestore/` | Triple-store server. TOML-configured. |
-| `cmd/tie-filehost/`  | Content-addressed blob store. TOML-configured. `reaper.go` = the expired-blob sweep. |
+| `cmd/tie-filehost/`  | Content-addressed blob store. TOML-configured. `reaper.go` = the expired-blob sweep; `branch.go` = disks (placement, identity); `retention.go` = the per-disk append-only retention log; `scrub.go` = re-hash + quarantine; `admin.go` = `/-/admin/stats`; `initbranch.go`/`drain.go` = the `init-branch`/`drain` subcommands. |
 | `client/`            | `TieClient` — the Go API the CLI and the mounts call. `verify.go` = the `tie verify` consistency check, `pipeline.go` = the `tie repair` plan/journal codecs. |
 | `webservice/`, `api/` | The HTTP protocol: `webservice` is transport + a typed handler registry (`Register[Req,Rep]`), `api` is the tie request types and `api.RegisterAll(ws)`. |
 | `io/fuselib/`        | FUSE protocol layer. `fuselib.go` = content-addressed mount; `fuselib_db.go` = live tag-derived mount (`--db`). |
@@ -54,15 +54,17 @@ cd test-env
   `CertFile`/`KeyFile`, `ReapInterval` (Go duration; `"0"` disables the
   expired-blob reaper), `ReapDryRun` (log what a pass would remove, delete
   nothing), `LogFile`/`LogLevel`, `CachePath`/`CacheSizeGB` (the read cache),
-  `[[Users]]` and `AnonymousAccess` — see access control below.
+  `ScrubInterval`/`ScrubBandwidthMB` (the integrity scrub; off by default),
+  `UsageScanInterval`, `[[Users]]` and `AnonymousAccess` — see access
+  control below.
 - **Multi-store filehost.** `[[BlobPaths]]` (`Name`, `Path`, `DefaultRetention`)
   defines one or more physical stores in a single filehost process; `BlobPath`
   is the deprecated single-store form (an empty `BlobPaths` synthesizes one
   `"default"` store from it, permanent retention). Uploads route to a store by
   the `Tie-Store` request header (empty → the `"default"` store, else the first
   listed); reads (`GET`/`HEAD /{hash}`) stay hash-only and `findBlob` searches
-  every store. Dedup is **per-store** — each store keeps its own
-  `.tie-retention.json`. A store's `DefaultRetention` (Go duration or
+  every store. Dedup is **per-store** — each store keeps its own retention
+  index. A store's `DefaultRetention` (Go duration or
   `"infinite"`/empty) is applied to uploads to it that carry no `Tie-Retention`
   header. The reaper computes protection **globally**: a directory blob in one
   store shields its children even when they live in another store
@@ -70,6 +72,27 @@ cd test-env
   blobs per store. Client side: `FileHost.Store` rides uploads as `Tie-Store`,
   so two named `[FileHosts.*]` entries can share a URL but target different
   stores.
+- **Disks (branches), ADR 0003.** A store may list `[[BlobPaths.Branches]]`
+  (`Path`, `ID`, `Mode` = `rw`/`nc`/`ro`, `MinFreeSpace`) with a `Policy`
+  (`pfrd` default = random weighted by free fraction, `mfs`, `ff`) instead of
+  one `Path`; the single-`Path` form is one implicit branch. Placement is
+  decided before staging (`pickBranch`; no room → 507); every lookup searches
+  every online branch (`blobStore.locate`). **Each branch carries the records
+  of its own blobs** — the retention log `.tie-retention.log` (append-only JSON
+  lines, last wins, compacted at start and after each sweep; the old
+  `.tie-retention.json` is migrated and kept as `.migrated`) and the dir index
+  — so there is no metadata disk. Identity: `.tie-branch`, written by
+  `tie-filehost init-branch -store S PATH`; the ID must be in the config; a
+  branch without its file is **offline** (never written; the server never
+  initializes a disk). **The reaper does not sweep while any branch is offline
+  or a quarantined manifest is unhealed.** Scrub (`ScrubInterval`) re-hashes
+  blobs and moves rot to `<branch>/.quarantine/`; healing is `tie sync-blobs`
+  from the backup. `tie-filehost drain` empties an `nc` branch (bytes only;
+  records follow on the next compaction). `GET /-/admin/stats` (admin role) is
+  read-only; `tie filehost status` prints it (exit 1 = offline/quarantine/held).
+  **Keep the filehost dumb**: scheduling, healing, backup and UI live outside
+  it (commands, timers, clients); it never rewrites its own config. Operator
+  guide: `docs/filehost-admin.md`.
 - Triplestore config keys: `ListenOn`, `Insecure`, `DbPath`, `CertFile`/`KeyFile`,
   `LogFile`/`LogLevel`, `MaxConcurrentRequests` (0 = unbounded),
   `LoadMemoryLimitMB`, `MaxRequestBytesMB` (a larger body is answered 413),
@@ -79,7 +102,9 @@ cd test-env
   `[[Users]]` (Username/Password/Role), `AnonymousAccess`, `ReverseRelations`,
   and `[[Collections]]` overrides — see below.
 - **Access control (both servers).** HTTP Basic Auth with a shared role model in
-  the `auth/` package: roles are `none < read < write` (write ⊇ read). Each
+  the `auth/` package: roles are `none < read < write < admin` (each ⊇ the
+  ones below; compare with `>=`, never `==`). `admin` (`Role = "admin"`) is
+  for the filehost's `/-/admin/` routes and can never be `AnonymousAccess`. Each
   request is classified read or write and allowed iff the caller's role covers
   it. `[[Users]]` gained a `Role` field (`"read"` or `"write"`; **empty defaults
   to `"write"`** so pre-existing users keep full access). `AnonymousAccess`
@@ -148,6 +173,8 @@ cd test-env
 `import` (dir trees),
 `stat`, `mount` (FUSE), `dump`/`restore` (TSV backup), `verify`/`repair` (fsck),
 `tag`, `versions`, `conf`, `media`, `playlist`, `history`, `version`,
+`sync-blobs` (filehost → filehost replication: backup and healing),
+`filehost status` (disks, scrub and reaper state; needs the admin role),
 `completion`. There is no `put` — use `upload`.
 `tie upload <file>` prints the content hash. `mount --db <mnt>` for the live tag
 tree; `mount <hash> <mnt>` for an immutable content-addressed dir.

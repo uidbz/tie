@@ -6,7 +6,64 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **Filehost: a store can spread over several disks (ADR 0003).** A
+  `[[BlobPaths]]` entry may list `[[BlobPaths.Branches]]` (`Path`, `ID`,
+  `Mode` = `rw`/`nc`/`ro`, `MinFreeSpace`) with a `Policy` (`pfrd`, the
+  default, places at random weighted by each disk's free fraction; `mfs` the
+  most free bytes; `ff` fills disks in order). Each disk is an independent
+  filesystem carrying its blobs *and their records*, so losing one loses
+  exactly what was on it. A full store answers **507**. Lookups, `/-/has`,
+  `/-/keys`, dedup and the reaper search every disk. The single-`Path` form is
+  unchanged. See `docs/filehost-admin.md`.
+- **`tie-filehost init-branch -store NAME PATH`** writes a disk's
+  `.tie-branch` identity and prints the config entry; the ID must be in the
+  config, and a configured disk without its identity file (an unmounted
+  mount point) is **offline** — never written, and the reaper pauses until it
+  is back. The server never initializes a disk itself.
+- **`tie-filehost drain`** empties an `nc` disk onto the store's others,
+  re-verifying every blob on the way, safe while the filehost serves; the
+  procedure for retiring a disk is in `docs/filehost-admin.md`.
+- **Filehost scrub.** With `ScrubInterval` set the filehost re-reads every
+  blob at a capped rate (`ScrubBandwidthMB`, default 20 MB/s), resumes across
+  restarts, and moves a blob whose bytes no longer match its address to
+  `.quarantine/` on its disk, where it reads as missing. Heal with
+  `tie sync-blobs --from <backup> --to <primary>`. While a quarantined
+  directory manifest is unhealed the reaper does not sweep. Off by default.
+- **`GET /-/admin/stats`** (read-only) reports stores, disks (mode, online,
+  space, approximate blob counts, scrub progress, quarantine), the reaper's
+  last pass and what holds it, and the read cache. **`tie filehost status`**
+  prints it per disk and exits 1 when a disk is offline, blobs are
+  quarantined, or the reaper is held — cron-able.
+- **`admin` role** (`Role = "admin"`), above `write`. Needed for
+  `/-/admin/`; `AnonymousAccess` refuses `"admin"`. `tie-smb` treats it as a
+  writer (it compared roles with `==`).
+- **Scheduled backup, systemd and OpenRC** (`contrib/backup/tie-blobsync.sh`,
+  `contrib/systemd/tie-blobsync.{service,timer}`,
+  `contrib/openrc/tie-blobsync`): the backup host pulls from the primary with
+  `tie sync-blobs` on a timer, a supervised loop, or cron, configured in
+  `/etc/tie/blobsync.conf`. Installed by `contrib/install.sh`, enabled nowhere.
+
 ### Changed
+
+- **On-disk format: the filehost's retention index is now an append-only
+  log.** `.tie-retention.json` (one file per store, rewritten in full on every
+  upload that carried a retention) is replaced by `.tie-retention.log` on each
+  disk: one JSON object per line (`{"h","o","e","u"}`, or `{"h","d":true}` to
+  forget), last line wins, compacted at start-up and after each reaper sweep.
+  An existing `.tie-retention.json` is folded into the log on first start and
+  renamed to `.tie-retention.json.migrated`. A downgraded filehost would see no
+  retention (every blob permanent — nothing deleted early); rename the
+  `.migrated` file back to undo. The directory-manifest index likewise lives
+  on the disk holding the manifests.
+- **`tie sync-blobs` no longer stops at a bad blob.** A source blob whose
+  bytes no longer match their address (refused by the target with 422, so rot
+  never reaches a backup) or that the source reaped mid-run is skipped and
+  named on stderr; the rest of the run lands and the command exits **1**
+  instead of 4. `synclib.Summary.Failed` lists them; `Sync` returns an error
+  wrapping `synclib.ErrIncomplete` and the first cause
+  (`fhclient.ErrChecksumMismatch` is new, wrapped by `PutContext` on a 422).
 
 - **`GET /-/version` asks for credentials, not just the read role.** Both
   servers gated the endpoint at `AccessRead`, which is consistent until a
