@@ -6,6 +6,8 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-18
+
 ### Added
 
 - **`runscript`: Risor v3 scripting for runner clients.** A script uploads
@@ -18,8 +20,8 @@ to follow semantic versioning.
   reported before anything is uploaded. A distribution names the script
   global, file extension, default runner and environment variables with a
   `runscript.Brand` and calls `runscript.RunFile`. See docs/scripting.md.
-  Depends on the `core3` headless runtime of fynerisor, which raises the
-  module's dependency floors (`golang.org/x/net` v0.65 and its `x/` siblings).
+  Depends on the `core3` headless runtime of fynerisor v0.21.
+
 
 - **Filehost: a store can spread over several disks (ADR 0003).** A
   `[[BlobPaths]]` entry may list `[[BlobPaths.Branches]]` (`Path`, `ID`,
@@ -133,6 +135,12 @@ to follow semantic versioning.
   stop/start cycles like any other pin. They are operator settings: a
   re-deploy preserves them, and fleet replication drops them, because host
   ports belong to the host running the service.
+
+### Dependencies
+
+- All modules updated to their latest versions (urfave/cli v3.15, uidbz/conf
+  v1.2, x/net v0.65 and its siblings, ...); the build requires Go 1.27.5, which
+  clears the standard-library advisories `govulncheck` reported on 1.27.4.
 
 ## [0.12.0] - 2026-12-04
 
