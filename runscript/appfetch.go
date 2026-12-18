@@ -1,9 +1,22 @@
 package runscript
 
-import "errors"
+import "os"
 
-// fetchAppURL downloads an app published at a URL into a temp dir.
-// TODO(runscript): port the HTTP directory-listing fetch.
-func (c *Client) fetchAppURL(string) (dir string, cleanup func(), err error) {
-	return "", func() {}, errors.New("app URLs are not supported yet")
+// fetchAppURL downloads the files an app URL lists (or the one file it names)
+// into a fresh temp dir, returned with its cleanup.
+func (c *Client) fetchAppURL(appURL string) (dir string, cleanup func(), err error) {
+	files, err := ListFilesFromURL(appURL)
+	if err != nil {
+		return "", nil, err
+	}
+	tmp, err := os.MkdirTemp("", c.s.brand.tempPrefix())
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup = func() { os.RemoveAll(tmp) }
+	if err := downloadURLs(files, tmp); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return tmp, cleanup, nil
 }
