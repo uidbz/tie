@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 
@@ -28,8 +29,11 @@ type Client struct {
 // OpaqueType names the handle's script type.
 func (*Client) OpaqueType() string { return "Client" }
 
+// newClient builds the script global. Debug starts on when the process runs
+// with request dumps on (TIE_DEBUG, which a brand's debug variable maps to),
+// so a command-line --debug reaches the jobs a script submits.
 func newClient(s *session) *Client {
-	return &Client{s: s, runner: s.brand.seedRunner()}
+	return &Client{s: s, runner: s.brand.seedRunner(), debug: os.Getenv("TIE_DEBUG") != ""}
 }
 
 var withKeys = []string{"app", "debug", "runner", "store"}

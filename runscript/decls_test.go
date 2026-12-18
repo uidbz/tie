@@ -108,3 +108,18 @@ func TestBrandGlobalAndRunnerEnv(t *testing.T) {
 		t.Errorf("brand global: %v", err)
 	}
 }
+
+func TestClientDebugFollowsProcessDebug(t *testing.T) {
+	t.Setenv("TIE_DEBUG", "")
+	if newClient(&session{brand: DefaultBrand}).debug {
+		t.Error("debug must default off")
+	}
+	t.Setenv("TIE_DEBUG", "1")
+	if !newClient(&session{brand: DefaultBrand}).debug {
+		t.Error("debug must follow TIE_DEBUG")
+	}
+	c, err := newClient(&session{brand: DefaultBrand}).With(map[string]any{"debug": false})
+	if err != nil || c.debug {
+		t.Errorf("with({debug: false}) must override: %v %v", c, err)
+	}
+}
