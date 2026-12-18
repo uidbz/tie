@@ -33,6 +33,7 @@ var clientSigs = map[string]string{
 	"Merge":          "(trees: Tree[]) => Tree !",
 	"Has":            "(step: string) => bool",
 	"Seed":           "(step: string, hashOrPath: string) => null !",
+	"Pipeline":       "(name: string) => Pipeline",
 }
 
 var uploadSigs = map[string]string{
@@ -75,6 +76,29 @@ var treeSigs = map[string]string{
 	"RunGPU":   "(image: string, settings: map<any>) => Run !",
 }
 
+var pipelineSigs = map[string]string{
+	"Seed":    "(name: string, hashOrPath: string) => Pipeline !",
+	"StepCPU": "(name: string, image: string, input: Tree, settings: map<any>) => Pipeline !",
+	"StepGPU": "(name: string, image: string, input: Tree, settings: map<any>) => Pipeline !",
+	"Step":    "(name: string, image: string, jobType: string, input: Tree, settings: map<any>) => Pipeline !",
+	"Submit":  "() => PipelineRun !",
+	"Run":     "() => PipelineRun !",
+}
+
+var pipelineRunSigs = map[string]string{
+	"ID":         "() => string",
+	"Status":     "() => string",
+	"Refresh":    "() => PipelineRun !",
+	"Wait":       "() => PipelineRun !",
+	"Failed":     "() => bool",
+	"StepStatus": "(step: string) => string",
+	"Output":     "(step: string) => string",
+	"Tree":       "(step: string) => Tree !",
+	"Download":   "(step: string, dest: string) => null !",
+	"Resume":     "() => PipelineRun !",
+	"ResumeFrom": "(step: string) => PipelineRun !",
+}
+
 func methodOpts(sigs map[string]string) []risor.MethodOption {
 	opts := make([]risor.MethodOption, 0, len(sigs))
 	for name, sig := range sigs {
@@ -90,6 +114,8 @@ func handleTypes() []handleType {
 		{reflect.TypeOf((*Upload)(nil)), uploadSigs},
 		{reflect.TypeOf((*Run)(nil)), runSigs},
 		{reflect.TypeOf((*Tree)(nil)), treeSigs},
+		{reflect.TypeOf((*Pipeline)(nil)), pipelineSigs},
+		{reflect.TypeOf((*PipelineRun)(nil)), pipelineRunSigs},
 	}
 }
 
@@ -106,6 +132,8 @@ func Decls(b Brand) []risor.Decl {
 		risor.Methods[*Upload]("Upload", methodOpts(uploadSigs)...),
 		risor.Methods[*Run]("Run", methodOpts(runSigs)...),
 		risor.Methods[*Tree]("Tree", methodOpts(treeSigs)...),
+		risor.Methods[*Pipeline]("Pipeline", methodOpts(pipelineSigs)...),
+		risor.Methods[*PipelineRun]("PipelineRun", methodOpts(pipelineRunSigs)...),
 		risor.Var(b.globalName(), "Client"),
 	}
 }
