@@ -28,6 +28,11 @@ var clientSigs = map[string]string{
 	"Run":            "(image: string, jobType: string, hash: string, settings: map<any>) => Run !",
 	"RunCPU":         "(image: string, hash: string, settings: map<any>) => Run !",
 	"RunGPU":         "(image: string, hash: string, settings: map<any>) => Run !",
+	"Tree":           "(hash: string) => Tree",
+	"From":           "(step: string) => Tree",
+	"Merge":          "(trees: Tree[]) => Tree !",
+	"Has":            "(step: string) => bool",
+	"Seed":           "(step: string, hashOrPath: string) => null !",
 }
 
 var uploadSigs = map[string]string{
@@ -51,6 +56,23 @@ var runSigs = map[string]string{
 	"Run":        "(image: string, jobType: string, settings: map<any>) => Run !",
 	"RunCPU":     "(image: string, settings: map<any>) => Run !",
 	"RunGPU":     "(image: string, settings: map<any>) => Run !",
+	"Tree":       "() => Tree",
+	"Remember":   "(step: string) => Run !",
+}
+
+var treeSigs = map[string]string{
+	"From":     "(step: string) => Tree",
+	"File":     "(path: string) => Tree !",
+	"Files":    "(paths: string[]) => Tree !",
+	"Glob":     "(pattern: string) => Tree !",
+	"As":       "(name: string) => Tree !",
+	"Optional": "() => Tree !",
+	"Merge":    "(trees: Tree[]) => Tree !",
+	"Hash":     "() => string !",
+	"Download": "(dest: string) => null !",
+	"Run":      "(image: string, jobType: string, settings: map<any>) => Run !",
+	"RunCPU":   "(image: string, settings: map<any>) => Run !",
+	"RunGPU":   "(image: string, settings: map<any>) => Run !",
 }
 
 func methodOpts(sigs map[string]string) []risor.MethodOption {
@@ -67,6 +89,7 @@ func handleTypes() []handleType {
 		{reflect.TypeOf((*Client)(nil)), clientSigs},
 		{reflect.TypeOf((*Upload)(nil)), uploadSigs},
 		{reflect.TypeOf((*Run)(nil)), runSigs},
+		{reflect.TypeOf((*Tree)(nil)), treeSigs},
 	}
 }
 
@@ -82,6 +105,7 @@ func Decls(b Brand) []risor.Decl {
 		risor.Methods[*Client]("Client", methodOpts(clientSigs)...),
 		risor.Methods[*Upload]("Upload", methodOpts(uploadSigs)...),
 		risor.Methods[*Run]("Run", methodOpts(runSigs)...),
+		risor.Methods[*Tree]("Tree", methodOpts(treeSigs)...),
 		risor.Var(b.globalName(), "Client"),
 	}
 }
