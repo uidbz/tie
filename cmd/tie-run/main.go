@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/uidbz/tie/runscript"
 	"github.com/uidbz/tie/version"
 
 	"github.com/urfave/cli/v3"
@@ -58,6 +59,12 @@ func main() {
 	// instead of the process dying mid-line.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// `tie-run run.tie [args...]` runs a script; the arguments after the
+	// script name belong to the script.
+	if path, rest, ok := scriptFile(os.Args); ok {
+		os.Exit(runscript.RunFile(ctx, runscript.DefaultBrand, path, rest))
+	}
 
 	err := root.Run(ctx, os.Args)
 	if err != nil {
@@ -101,6 +108,7 @@ func newRootCommand() *cli.Command {
 			cmdServices(),
 			cmdCancel(),
 			cmdPipeline(),
+			cmdNewScript(),
 			cmdDelete(),
 			cmdVersion(),
 		},

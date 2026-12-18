@@ -8,6 +8,19 @@ to follow semantic versioning.
 
 ### Added
 
+- **`runscript`: Risor v3 scripting for runner clients.** A script uploads
+  inputs, runs jobs, chains their outputs, selects parts of earlier outputs
+  as new inputs, declares pipelines and downloads results, as a small typed
+  [Risor v3](https://github.com/deepnoodle-ai/risor) program. `tie-run run.tie`
+  runs one; `tie-run new-script <image>` writes a starter. Every failing step
+  raises, so a script stops at the first failure and exits 1 (a failure
+  recovered with `try` still exits 1); mistakes such as a misspelled method are
+  reported before anything is uploaded. A distribution names the script
+  global, file extension, default runner and environment variables with a
+  `runscript.Brand` and calls `runscript.RunFile`. See docs/scripting.md.
+  Depends on the `core3` headless runtime of fynerisor, which raises the
+  module's dependency floors (`golang.org/x/net` v0.65 and its `x/` siblings).
+
 - **Filehost: a store can spread over several disks (ADR 0003).** A
   `[[BlobPaths]]` entry may list `[[BlobPaths.Branches]]` (`Path`, `ID`,
   `Mode` = `rw`/`nc`/`ro`, `MinFreeSpace`) with a `Policy` (`pfrd`, the
