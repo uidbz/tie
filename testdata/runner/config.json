@@ -4,6 +4,8 @@
   "TLSKey": "/etc/tie/runner/key.pem",
   "Filehost": "https://files.example.com:1162",
   "Store": "primary",
+  "FilehostUsername": "tie",
+  "FilehostPassword": "s3cret",
   "DockerRegistry": "registry.example.com:5000",
   "Capabilities": ["CPUv1", "GPUv1", "WebserviceV1"],
   "Backends": ["https://runner1.example.com"],

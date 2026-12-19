@@ -121,7 +121,8 @@ func TestConfigEchoKeySet(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"Address", "TLSCert", "TLSKey", "Filehost", "Store", "DockerRegistry",
+		"Address", "TLSCert", "TLSKey", "Filehost", "Store",
+		"FilehostUsername", "FilehostPassword", "DockerRegistry",
 		"Capabilities", "Backends", "BuildArgs", "DeployedImages", "DebugLogging",
 		"JobDBPath", "DefaultJobMemoryMB", "MaxInlineLogKB", "RetentionDays", "TotalCPU", "TotalRAMMB", "TotalGPU",
 		"JobTypeSpecs", "AdminToken", "FleetJoinToken", "FleetSeed", "FileServer",

@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/uidbz/tie/client"
 	"github.com/uidbz/tie/runner/api"
 	"github.com/uidbz/tie/runner/deploy"
 	"github.com/uidbz/tie/runner/dispatch"
@@ -162,8 +163,8 @@ func main() {
 		// the next one. 0 keeps history, which is why there is no default
 		// here — pruning is the operator's call (see scheduler.ReapHistory).
 		RetentionDays: retentionDaysAccess,
-		Filehost:     filehostAccess(),
-		OnFinished:   pipe.JobFinished,
+		Filehost:      filehostAccess(),
+		OnFinished:    pipe.JobFinished,
 		OnStart: func(job *api.JobStatus) {
 			svc.RegisterTask(job.Handler, api.TaskTypeJob)
 			svc.Activate(job.Handler, api.TaskTypeJob, 0)
@@ -230,6 +231,7 @@ func main() {
 			Registry:  dockerRegistry,
 			Filehost:  filehostAccess,
 			BuildArgs: buildArgsAccess,
+			Client:    filehostClient(),
 		},
 		Filehost:        filehostAccess,
 		StoreName:       storeNameAccess,
@@ -332,6 +334,28 @@ func main() {
 		slog.Error("Error closing job store", "error", err)
 	}
 	slog.Info("Server stopped")
+}
+
+// filehostClient is the HTTP client deploy downloads go through. With a
+// username configured it carries HTTP Basic Auth, so a filehost whose
+// AnonymousAccess is "none" can still serve deploys; without one it returns
+// nil and getlib falls back to http.DefaultClient, which is exactly what an
+// open read policy expects and what every runner did before this existed.
+//
+// The client comes from client.HTTPClientFor rather than a hand-rolled
+// transport so the runner inherits the same pooling, the same
+// ResponseHeaderTimeout that bounds a half-dead filehost, and the same
+// environment proxy settings as every other tie client.
+func filehostClient() *http.Client {
+	user := filehostUserAccess()
+	if user == "" {
+		return nil
+	}
+	return client.HTTPClientFor(client.FileHost{
+		URL:      filehostAccess(),
+		Username: user,
+		Password: filehostPassAccess(),
+	})
 }
 
 // saveDeployedImages is the images.Registry persistence hook: the

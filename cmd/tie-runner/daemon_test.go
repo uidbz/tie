@@ -267,6 +267,8 @@ func TestBuildHostConfig(t *testing.T) {
 
 	config = defaultServerConfig()
 	config.Filehost = "https://fh:1166"
+	config.FilehostUsername = "tie"
+	config.FilehostPassword = "s3cret"
 	config.Store = "results"
 	config.DockerRegistry = "registry:5000"
 	config.AuthUser = "tie"
@@ -291,6 +293,12 @@ func TestBuildHostConfig(t *testing.T) {
 	}
 	if c.AuthUser != "tie" {
 		t.Errorf("auth user not inherited: %q", c.AuthUser)
+	}
+	// A joined host downloads deploy projects from the same filehost, so it
+	// needs the same account: without these it registers and then fails every
+	// deploy against a filehost that refuses anonymous reads.
+	if c.FilehostUsername != "tie" || c.FilehostPassword != "s3cret" {
+		t.Errorf("filehost credentials not inherited: %q / %q", c.FilehostUsername, c.FilehostPassword)
 	}
 	if c.RetentionDays != 30 {
 		t.Errorf("history window not inherited: %d, want 30 (a host that keeps everything is the one that grows without bound)", c.RetentionDays)

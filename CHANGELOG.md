@@ -6,6 +6,25 @@ to follow semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **Runner: filehost credentials for deploy downloads.** `FilehostUsername` and
+  `FilehostPassword` in the runner config are sent as HTTP Basic Auth on the
+  GET `getlib` uses to fetch a deploy project, so a filehost configured with
+  `AnonymousAccess = "none"` can serve deploys instead of answering 401. An
+  empty username keeps the previous behaviour exactly — an anonymous download,
+  which is what an open read policy expects — and the client comes from
+  `client.HTTPClientFor`, so the runner inherits the same connection pooling,
+  the `ResponseHeaderTimeout` that bounds a half-dead filehost, and the
+  environment's proxy settings as every other tie client. A fleet join
+  propagates both keys to the new host (`buildHostConfig`), because it
+  downloads from the same filehost; without them a joined host registers and
+  then fails every deploy. The config echo fixture and its pinned key set grow
+  by the two keys. Scope note: this covers the runner's own downloads. Job
+  containers reach the filehost through the frozen CLI contract
+  (`-filehost`, `-inputhash`, …), which carries no credentials, so a job that
+  uploads still needs an open write policy.
+
 ## [0.13.0] - 2026-12-18
 
 ### Added
