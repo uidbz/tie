@@ -95,8 +95,16 @@ func buildHostConfig(h *api.FleetHost) any {
 	config.Lock()
 	defer config.Unlock()
 	c := &ServerConfig{
-		Address:            ":443",
-		Filehost:           config.Filehost,
+		Address:  ":443",
+		Filehost: config.Filehost,
+		// A joined host downloads deploy projects from the same filehost, so
+		// it needs the same account: without these a fleet join against a
+		// filehost whose AnonymousAccess is "none" produces a host that can
+		// register and then fails every deploy with a 401. The credential is
+		// a shared fleet secret, like Filehost and AuthUser; the per-host
+		// AdminToken below stays per-host.
+		FilehostUsername:   config.FilehostUsername,
+		FilehostPassword:   config.FilehostPassword,
 		Store:              config.Store,
 		DockerRegistry:     config.DockerRegistry,
 		Capabilities:       slices.Clone(h.Capabilities),
@@ -107,15 +115,15 @@ func buildHostConfig(h *api.FleetHost) any {
 		MaxInlineLogKB:     config.MaxInlineLogKB,
 		// A joined host inherits the fleet's history window too: a host that
 		// silently kept everything would be the one that grows without bound.
-		RetentionDays: config.RetentionDays,
-		TotalCPU:           0, // auto-detect on the new host
-		TotalRAMMB:         0,
-		TotalGPU:           0,
-		JobTypeSpecs:       maps.Clone(config.JobTypeSpecs),
-		AuthUser:           config.AuthUser,
-		AdminToken:         h.AdminToken,
-		FleetJoinToken:     "", // the new host is not a seed
-		FleetSeed:          config.FleetSeed,
+		RetentionDays:  config.RetentionDays,
+		TotalCPU:       0, // auto-detect on the new host
+		TotalRAMMB:     0,
+		TotalGPU:       0,
+		JobTypeSpecs:   maps.Clone(config.JobTypeSpecs),
+		AuthUser:       config.AuthUser,
+		AdminToken:     h.AdminToken,
+		FleetJoinToken: "", // the new host is not a seed
+		FleetSeed:      config.FleetSeed,
 	}
 	for _, o := range fleetReg.List(true) {
 		if o.ID != h.ID {

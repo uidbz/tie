@@ -35,6 +35,18 @@ type ServerConfig struct {
 	// results to (the Tie-Store header). Empty targets the filehost's
 	// default store.
 	Store string
+	// FilehostUsername and FilehostPassword are HTTP Basic Auth credentials
+	// for the filehost deploy downloads come from. A filehost configured with
+	// AnonymousAccess = "none" answers an anonymous GET with 401, so a
+	// locked-down store cannot serve deploys until the runner authenticates.
+	// An empty username keeps the previous behaviour exactly: an anonymous
+	// download, which is what an open read policy expects. Note this covers
+	// the runner's own downloads only — job containers talk to the filehost
+	// through the frozen CLI contract (-filehost, -inputhash, ...), which
+	// carries no credentials, so a job that uploads still needs an open write
+	// policy.
+	FilehostUsername string
+	FilehostPassword string
 	// DockerRegistry is the image tag prefix. The sentinel "local" means
 	// single-host operation: images live by their bare name in the local
 	// docker store — no push, no pull.
@@ -153,6 +165,8 @@ func cfgInt(get func(c *ServerConfig) int) func() int {
 
 var (
 	filehostAccess     = cfgStr(func(c *ServerConfig) string { return c.Filehost })
+	filehostUserAccess = cfgStr(func(c *ServerConfig) string { return c.FilehostUsername })
+	filehostPassAccess = cfgStr(func(c *ServerConfig) string { return c.FilehostPassword })
 	storeNameAccess    = cfgStr(func(c *ServerConfig) string { return c.Store })
 	dockerRegistry     = cfgStr(func(c *ServerConfig) string { return c.DockerRegistry })
 	adminTokenAccess   = cfgStr(func(c *ServerConfig) string { return c.AdminToken })
