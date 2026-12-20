@@ -136,8 +136,9 @@ means the port is bound; anything that stops before it never reached the network
 ## Files
 
 - `systemd/tie-triplestore.service`, `systemd/tie-filehost.service`,
-  `systemd/tie-smb.service`
-- `openrc/tie-triplestore`, `openrc/tie-filehost`, `openrc/tie-smb`
+  `systemd/tie-smb.service`, `systemd/tie-audio-server.service`
+- `openrc/tie-triplestore`, `openrc/tie-filehost`, `openrc/tie-smb`,
+  `openrc/tie-audio-server`
 - `install.sh` — the installer
 - `gentoo/` — Gentoo ebuilds (`net-misc/tie`, `acct-user/tie`,
   `acct-group/tie`) and install instructions
@@ -149,6 +150,34 @@ means the port is bound; anything that stops before it never reached the network
   hosts
 - `backup/triplestore-db-backup.sh` — tie-triplestore (`DbPath`) backup via
   rsync; complements the logical `tie dump` path
+
+## tie-audio-server (per-user audio service)
+
+`tie-audio-server` plays through PipeWire, which runs inside a *user's*
+session, so unlike the system services above it is installed as a user
+service for the audio user — not system-wide, and not as root (root has no
+PipeWire session). The units are `openrc/tie-audio-server` and
+`systemd/tie-audio-server.service`. Build the binary, then install the unit
+for the invoking user:
+
+```
+go build -o /usr/local/bin/tie-audio-server ./cmd/tie-audio-server
+
+# OpenRC (as the audio user):
+install -m 755 contrib/openrc/tie-audio-server ~/.config/rc/init.d/
+rc-update --user add tie-audio-server
+rc-service --user tie-audio-server start
+
+# systemd (as the audio user):
+install -Dm 644 contrib/systemd/tie-audio-server.service \
+  ~/.config/systemd/user/tie-audio-server.service
+systemctl --user enable --now tie-audio-server
+```
+
+The server starts with an empty queue and is driven entirely over HTTP
+(`POST /add`, transport, `GET /status`) on `:8080`. It needs
+`XDG_RUNTIME_DIR` (the PipeWire socket); both units fail early with a clear
+message when it is missing.
 
 ## Filehost storage and backup
 
