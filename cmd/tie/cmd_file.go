@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/uidbz/tie/client"
 	"github.com/urfave/cli/v3"
@@ -63,6 +64,24 @@ func cmdUpload(a *app) *cli.Command {
 			if result.ErrorMsg != "" && len(result.Items) == 0 {
 				return errors.New(result.ErrorMsg)
 			}
+			// A nil error does not mean the upload succeeded. The filehost can
+			// refuse a write — a read-only account, a full store — and it can
+			// drop a blob whose recomputed checksum disagrees with the client's
+			// (422); both arrive as an item carrying its own ErrorMsg and an
+			// empty hash rather than as a transport error, which is why
+			// UploadToWithOptions documents that callers must check each item's
+			// ErrorMsg. Collect them, print what did succeed — an upload is not
+			// transactional, so the rows already stored are worth showing — and
+			// then fail, so a script cannot mistake a refusal for a result.
+			var failed []string
+			for _, item := range result.Items {
+				if item.ErrorMsg != "" {
+					failed = append(failed, fmt.Sprintf("%s: %s", item.Filename, item.ErrorMsg))
+				}
+			}
+			if result.ErrorMsg != "" && len(failed) == 0 {
+				failed = append(failed, result.ErrorMsg)
+			}
 			format, err := outputFormat(ctx)
 			if err != nil {
 				return err
@@ -73,16 +92,27 @@ func cmdUpload(a *app) *cli.Command {
 					return err
 				}
 				fmt.Println(string(out))
-				return nil
+			} else {
+				o, err := a.outFor(ctx, "hash", "filename")
+				if err != nil {
+					return err
+				}
+				for _, item := range result.Items {
+					if item.ErrorMsg != "" {
+						// Reported below. As a row it would be an empty hash
+						// beside a filename, which reads as a result.
+						continue
+					}
+					o.row(item.Hash, item.Filename)
+				}
+				if err := o.flush(); err != nil {
+					return err
+				}
 			}
-			o, err := a.outFor(ctx, "hash", "filename")
-			if err != nil {
-				return err
+			if len(failed) > 0 {
+				return errors.New(strings.Join(failed, "; "))
 			}
-			for _, item := range result.Items {
-				o.row(item.Hash, item.Filename)
-			}
-			return o.flush()
+			return nil
 		},
 	}
 }

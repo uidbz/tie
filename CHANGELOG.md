@@ -25,6 +25,21 @@ to follow semantic versioning.
   (`-filehost`, `-inputhash`, …), which carries no credentials, so a job that
   uploads still needs an open write policy.
 
+### Fixed
+
+- **`tie upload` reports a refused write instead of printing an empty hash.**
+  A filehost can refuse an upload — a read-only account, a full store — and can
+  drop a blob whose recomputed checksum disagrees with the client's (422). Both
+  arrive as an item carrying its own `ErrorMsg` and an empty hash rather than as
+  a transport error, which is why `UploadToWithOptions` documents that callers
+  must check each item's `ErrorMsg`. The command checked only the aggregate
+  `ErrorMsg`, and only when there were no items at all, so a refusal printed a
+  row with an empty hash beside the filename and **exited 0**: a script read a
+  refusal as a result. Items that failed are now collected, the rows that did
+  succeed are still printed (an upload is not transactional), and the command
+  exits non-zero naming what failed. `tie import` already checked the aggregate
+  and was unaffected. Closes #206.
+
 ## [0.13.0] - 2026-12-18
 
 ### Added
