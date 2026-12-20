@@ -4,14 +4,20 @@ go 1.27.5
 
 require (
 	github.com/deepnoodle-ai/risor/go/v3 v3.0.0
+	github.com/dhowden/tag v0.0.0-20240417053706-3d75831295e8
+	github.com/go-audio/wav v1.1.0
 	github.com/go-filesystems/interface v0.6.0
 	github.com/go-filesystems/smb v0.23.0
 	github.com/h2non/filetype v1.1.3
+	github.com/hajimehoshi/go-mp3 v0.3.4
 	github.com/hanwen/go-fuse/v2 v2.12.1
 	github.com/hirochachacha/go-smb2 v1.1.0
+	github.com/jfreymuth/oggvorbis v1.0.6
+	github.com/mewkiz/flac v1.0.14
 	github.com/mholt/archives v0.1.5
 	github.com/minio/highwayhash v1.0.4
 	github.com/pelletier/go-toml/v2 v2.4.3
+	github.com/pion/opus v0.2.0
 	github.com/schollz/progressbar/v3 v3.19.1
 	github.com/uidbz/conf v1.2.0
 	github.com/uidbz/fynerisor v0.21.0
@@ -31,12 +37,17 @@ require (
 	github.com/bodgit/windows v1.0.1 // indirect
 	github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707 // indirect
 	github.com/geoffgarside/ber v1.1.0 // indirect
+	github.com/go-audio/audio v1.0.0 // indirect
+	github.com/go-audio/riff v1.0.0 // indirect
 	github.com/go-filesystems/hostcopy v0.1.0 // indirect
 	github.com/go-filesystems/inflight v0.8.3 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
+	github.com/icza/bitio v1.1.0 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/klauspost/pgzip v1.3.1 // indirect
+	github.com/mewkiz/pkg v0.0.0-20250417130911-3f050ff8c56d // indirect
+	github.com/mewpkg/term v0.0.0-20241026122259-37a80af23985 // indirect
 	github.com/mikelolasagasti/xz v1.0.1 // indirect
 	github.com/minio/minlz v1.3.3 // indirect
 	github.com/mitchellh/colorstring v0.0.0-20190213212951-d06e56a500db // indirect

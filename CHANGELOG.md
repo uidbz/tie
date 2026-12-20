@@ -25,6 +25,19 @@ to follow semantic versioning.
   (`-filehost`, `-inputhash`, …), which carries no credentials, so a job that
   uploads still needs an open write policy.
 
+- **`tieaudio`: the audio engine, absorbed from the pwplay repository.** The
+  player engine, the HTTP client and the PipeWire backend that used to live in
+  their own module are now `tieaudio/player`, `tieaudio/client` and
+  `tieaudio/pipewire` here, and the three programs that used to build from it
+  are `cmd/tie-audio-server` (the HTTP-controlled player that runs next to a
+  tie server and serves the queue, transport and play history),
+  `cmd/tie-audio-client` (an interactive terminal client) and
+  `cmd/tie-audio-player` (a standalone local player). The engine is what
+  tie-audio drives for on-device playback, so folding it in lets the GUI and
+  the engine evolve and ship together; the demo programs move to
+  `tieaudio/examples/<name>/`, one `main` per directory, so `go build ./...`
+  and the test sweep cover them.
+
 ### Fixed
 
 - **`tie upload` reports a refused write instead of printing an empty hash.**
@@ -39,6 +52,14 @@ to follow semantic versioning.
   succeed are still printed (an upload is not transactional), and the command
   exits non-zero naming what failed. `tie import` already checked the aggregate
   and was unaffected. Closes #206.
+
+- **Online playback reports a refused download instead of failing to decode.**
+  The HTTP fetch behind URL playback (`downloadToTempFile`) checked only the
+  transport, never the response status, so a 401, 403, 404 or 5xx from the
+  filehost had its (often empty) error body written to the temp file and the
+  decoder then failed on it with an opaque "failed to decode FLAC" — the
+  failure mode a locked-down filehost's refusal used to present. Non-2xx
+  answers now fail immediately as `filehost returned <status> for <url>`.
 
 ## [0.13.0] - 2026-12-18
 
