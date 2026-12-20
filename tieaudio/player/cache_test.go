@@ -138,6 +138,16 @@ func TestOpenAudioCachedStream(t *testing.T) {
 	if d.SampleRate() <= 0 {
 		t.Errorf("SampleRate = %d, want > 0 (streamed)", d.SampleRate())
 	}
+	// The streamed decoder produces audio: this is the point of streaming —
+	// sound starts from the live body, not after a whole-file download.
+	buf := make([]float32, 256)
+	n, rerr := d.ReadSamples(buf)
+	if rerr != nil && rerr != io.EOF {
+		t.Fatalf("ReadSamples from the stream: %v", rerr)
+	}
+	if n == 0 {
+		t.Error("ReadSamples returned no samples from the streamed track")
+	}
 }
 
 func TestOpenAudioCachedPrimeMissDoesNotStream(t *testing.T) {
