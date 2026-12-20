@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/uidbz/tie/client"
+	"github.com/uidbz/tie/metadata"
 )
 
 // TestErrorPrefixNamesTheCommand: failures used to read `tie: Add Error: …` —
@@ -121,4 +126,130 @@ func TestUploadOnAPipeHasNoBarFrames(t *testing.T) {
 	if !strings.Contains(stdout, "up.bin") {
 		t.Errorf("upload reported no result row:\n%s", stdout)
 	}
+}
+
+// stubFilehost answers the two requests an upload makes: HEAD /{hash} — does
+// the store already hold this content? — and PUT /upload/{hash}. putStatus is
+// what the PUT answers, so a test can make the store refuse a write. A 404 from
+// the HEAD is what tells the client to upload rather than skip the PUT.
+func stubFilehost(t *testing.T, putStatus int) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodHead:
+			http.NotFound(w, r)
+		case http.MethodPut:
+			if putStatus != http.StatusOK {
+				http.Error(w, http.StatusText(putStatus), putStatus)
+				return
+			}
+			// A real store answers with the content address it stored under,
+			// and putlib validates that against the address the client computed
+			// — a stub that invents one fails the upload as a checksum mismatch.
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			h, err := metadata.HashReader(bytes.NewReader(body))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			fmt.Fprint(w, h)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func writeUploadFixture(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "up.bin")
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), 1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestUploadReportsARefusedWrite: a filehost that refuses the write — a
+// read-only account, a full store — used to produce a row with an empty hash
+// beside the filename and exit 0, so a script read a refusal as a result. The
+// failure is now reported on stderr and the exit code is non-zero, and the row
+// is no longer printed as though something had been stored.
+func TestUploadReportsARefusedWrite(t *testing.T) {
+	a := newTestApp(t)
+	path := writeUploadFixture(t)
+
+	stdout, _, code, runErr := runTie(t, a, "", "upload",
+		"--server", stubFilehost(t, http.StatusForbidden), path)
+
+	if code == 0 {
+		t.Errorf("a refused upload exited 0; stdout:\n%s", stdout)
+	}
+	if runErr == nil || !strings.Contains(runErr.Error(), "403") {
+		t.Errorf("the failure does not report the refusal: %v", runErr)
+	}
+	if strings.Contains(stdout, filepath.Base(path)) {
+		t.Errorf("a refused upload printed a row for it:\n%s", stdout)
+	}
+}
+
+// TestUploadReportsAChecksumMismatch: the filehost answers 422 when the body
+// does not hash to its content address. That is the other way an item can fail
+// while the transport succeeded, and it was silent in the same way.
+func TestUploadReportsAChecksumMismatch(t *testing.T) {
+	a := newTestApp(t)
+	path := writeUploadFixture(t)
+
+	stdout, _, code, runErr := runTie(t, a, "", "upload",
+		"--server", stubFilehost(t, http.StatusUnprocessableEntity), path)
+
+	if code == 0 {
+		t.Errorf("a checksum mismatch exited 0; stdout:\n%s", stdout)
+	}
+	if runErr == nil || !strings.Contains(runErr.Error(), "422") {
+		t.Errorf("the failure does not report the mismatch: %v", runErr)
+	}
+	if strings.Contains(stdout, filepath.Base(path)) {
+		t.Errorf("a mismatched upload printed a row for it:\n%s", stdout)
+	}
+}
+
+// TestUploadSucceedsAndPrintsTheHash: the success path is unchanged — exit 0
+// and a row carrying the hash the store reported.
+func TestUploadSucceedsAndPrintsTheHash(t *testing.T) {
+	a := newTestApp(t)
+	path := writeUploadFixture(t)
+
+	stdout, _, code, runErr := runTie(t, a, "", "upload",
+		"--server", stubFilehost(t, http.StatusOK), path)
+
+	if code != 0 {
+		t.Fatalf("upload exited %d: %v", code, runErr)
+	}
+	if !strings.Contains(stdout, wantHash(t, path)) {
+		t.Errorf("stdout does not carry the stored hash:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, filepath.Base(path)) {
+		t.Errorf("stdout does not carry the filename:\n%s", stdout)
+	}
+}
+
+// wantHash is the content address the client computes for the fixture, which is
+// what a well-behaved store answers an upload with.
+func wantHash(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	h, err := metadata.HashReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
 }
