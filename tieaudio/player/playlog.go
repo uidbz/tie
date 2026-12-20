@@ -205,7 +205,7 @@ func (t *playTracker) sample() {
 	}
 	t.accrue(consumed)
 	// From the same snapshot: a separate Position() call could already see
-	// the next track's boundary (a Goto landing between the two reads).
+	// the next track's boundary (a Jump landing between the two reads).
 	c.position = b.position(consumed)
 	if p.IsEOF() && p.playbackEnded() {
 		t.finish()

@@ -124,7 +124,7 @@ type Player struct {
 	endStop     int32
 	nextTrack   int32
 	prevTrack   int32
-	gotoTrack   int32 // atomic; -1 = no request, else the index to jump to
+	jumpTrack   int32 // atomic; -1 = no request, else the index to jump to
 	addTrack    chan string
 	removeTrack chan int
 	clearTracks chan struct{}
@@ -140,7 +140,10 @@ type Player struct {
 	// track load when the player is constructed with an empty playlist.
 	streamOpts  SinkOptions
 	sinkFactory SinkFactory
-	mu          sync.RWMutex
+	// cachePath is opts.CachePath, applied to every http(s) queue entry before
+	// it is opened (see openAudioCached). Nil when the embedder has no cache.
+	cachePath func(url string) (string, error)
+	mu        sync.RWMutex
 
 	// Seek support: seekTarget holds the target sample position for a pending
 	// seek, or -1 when no seek is pending. The decoder thread polls this value
@@ -356,6 +359,15 @@ type PlayerOptions struct {
 	OnPlay func(PlayRecord)
 	// PlayTrackInterval is the tracker's sampling period (default 250 ms).
 	PlayTrackInterval time.Duration
+	// CachePath, when set, resolves a stream URL to a local file the player
+	// should open instead of downloading the URL to a temp file. It is called
+	// for every http(s) queue entry before it is opened: a non-empty path is
+	// opened directly (the embedder's persistent cache — a hit plays at once,
+	// a miss has already been fetched into it), and an empty path or an error
+	// falls back to the plain temp-file download. The returned file must carry
+	// a media extension (the engine picks the decoder from it) and must
+	// outlive the decoder — the player does not delete it on Close.
+	CachePath func(url string) (string, error)
 }
 
 func NewPlayer(files []string, startPaused bool) (*Player, error) {
@@ -372,7 +384,7 @@ func NewPlayerWithOptions(files []string, opts PlayerOptions) (*Player, error) {
 	sampleRate, channels := 44100, 2 // default until the first track is loaded
 	if len(files) > 0 {
 		var err error
-		firstFile, err = OpenAudioFile(files[0])
+		firstFile, err = openAudioCached(opts.CachePath, files[0])
 		if err != nil {
 			return nil, err
 		}
@@ -401,6 +413,7 @@ func NewPlayerWithOptions(files []string, opts PlayerOptions) (*Player, error) {
 			Exclusive:   opts.Exclusive,
 		},
 		sinkFactory: sinkFactory,
+		cachePath:   opts.CachePath,
 		addTrack:    make(chan string, 10),
 		removeTrack: make(chan int, 10),
 		clearTracks: make(chan struct{}, 1),
@@ -410,7 +423,7 @@ func NewPlayerWithOptions(files []string, opts PlayerOptions) (*Player, error) {
 	}
 
 	atomic.StoreInt64(&p.seekTarget, -1)
-	atomic.StoreInt32(&p.gotoTrack, -1)
+	atomic.StoreInt32(&p.jumpTrack, -1)
 	atomic.StoreUint32(&p.volume, math.Float32bits(1.0))
 
 	if opts.StartPaused {
@@ -452,6 +465,14 @@ func NewPlayerWithOptions(files []string, opts PlayerOptions) (*Player, error) {
 	return p, nil
 }
 
+// openAudio opens a queue entry through the player's cache hook (see
+// PlayerOptions.CachePath), falling back to a plain download when there is no
+// cache or the cache misses. Every decoder-loop open goes through here so the
+// embedder's persistent cache is consulted uniformly.
+func (p *Player) openAudio(path string) (AudioDecoder, error) {
+	return openAudioCached(p.cachePath, path)
+}
+
 func (p *Player) decoderThread() {
 	defer close(p.decodeDone)
 
@@ -459,7 +480,7 @@ func (p *Player) decoderThread() {
 	// the time (it is the playback buffer) and stays full while paused, so the
 	// loop never blocks waiting for room: it writes what fits and comes back
 	// round, which keeps every command below (Close, add/remove/clear, seek,
-	// goto, stop) responsive in every state. pendingFile is the decoder the
+	// jump, stop) responsive in every state. pendingFile is the decoder the
 	// samples came from; when the current decoder changes (track load, clear,
 	// removal, restart) the leftovers belong to another track and are dropped.
 	sampleBuf := make([]float32, 4096)
@@ -615,8 +636,8 @@ func (p *Player) decoderThread() {
 		// A jump to an explicit index (double-click a queue row). Like next/prev
 		// it is honored while paused or stopped, and a successful load starts the
 		// target track playing.
-		if g := atomic.LoadInt32(&p.gotoTrack); g >= 0 {
-			atomic.StoreInt32(&p.gotoTrack, -1)
+		if g := atomic.LoadInt32(&p.jumpTrack); g >= 0 {
+			atomic.StoreInt32(&p.jumpTrack, -1)
 			if p.loadTrack(int(g)) {
 				atomic.StoreInt32(&p.stopped, 0)
 				atomic.StoreInt32(&p.eof, 0)
@@ -709,7 +730,7 @@ func (p *Player) decoderThread() {
 					if next == nil {
 						nextIdx := int(atomic.LoadInt32(&p.currentTrack)) + 1
 						if nextIdx < len(p.playlist) {
-							f, e := OpenAudioFile(p.playlist[nextIdx])
+							f, e := p.openAudio(p.playlist[nextIdx])
 							if e != nil {
 								log.Printf("Failed to open next track %d: %v", nextIdx+1, e)
 							} else {
@@ -829,7 +850,7 @@ func (p *Player) preloadNextTrack() {
 	}
 
 	nextPath := p.playlist[nextIdx]
-	file, err := OpenAudioFile(nextPath)
+	file, err := p.openAudio(nextPath)
 	if err != nil {
 		log.Printf("Failed to preload track %d: %v", nextIdx+1, err)
 		return
@@ -857,13 +878,13 @@ func (p *Player) loadTrack(idx int) bool {
 		p.nextFile = nil
 	}
 
-	file, err := OpenAudioFile(p.playlist[idx])
+	file, err := p.openAudio(p.playlist[idx])
 	if err != nil {
 		log.Printf("Failed to load track %d: %v", idx+1, err)
 		return false
 	}
 
-	// A direct load (next/prev/goto/removal reload) discards queued audio, so
+	// A direct load (next/prev/jump/removal reload) discards queued audio, so
 	// the sink can be (re)opened right away when it is missing — the player
 	// may start with an empty playlist — or runs a different format than this
 	// track (sample rate or channel count; a mismatch would play at the wrong
@@ -961,10 +982,10 @@ func (p *Player) Previous() {
 	atomic.StoreInt32(&p.prevTrack, 1)
 }
 
-// Goto jumps playback to the track at idx. Out-of-range requests are ignored by
+// Jump moves playback to the track at idx. Out-of-range requests are ignored by
 // the decoder loop (loadTrack bounds-checks the index).
-func (p *Player) Goto(idx int) {
-	atomic.StoreInt32(&p.gotoTrack, int32(idx))
+func (p *Player) Jump(idx int) {
+	atomic.StoreInt32(&p.jumpTrack, int32(idx))
 }
 
 func (p *Player) AddTrack(path string) {

@@ -50,8 +50,8 @@ func TestPlayTrackerRecordsHeardTime(t *testing.T) {
 	waitFor(t, 2*time.Second, "seek", func() bool { return p.Position() >= 1.49 })
 	waitFor(t, 2*time.Second, "refill", func() bool { return p.ringBuffer.Available() >= rate*9/10 })
 	pumpRealtime(sink, rate, 0.6)
-	p.Goto(0) // ends b's play
-	waitFor(t, 2*time.Second, "goto", func() bool { return p.CurrentTrack() == 0 })
+	p.Jump(0) // ends b's play
+	waitFor(t, 2*time.Second, "jump", func() bool { return p.CurrentTrack() == 0 })
 	time.Sleep(30 * time.Millisecond)
 	p.Close() // the restarted a has < 1 s heard: dropped
 

@@ -147,9 +147,9 @@ func (c *Client) Previous() error {
 	return c.post("/previous", nil, nil)
 }
 
-// Goto jumps to and plays the track at the given queue index (0-based).
-func (c *Client) Goto(index int) error {
-	return c.post("/goto", map[string]int{"index": index}, nil)
+// Jump plays the track at the given queue index (0-based).
+func (c *Client) Jump(index int) error {
+	return c.post("/jump", map[string]int{"index": index}, nil)
 }
 
 // Seek seeks to an absolute position in seconds.

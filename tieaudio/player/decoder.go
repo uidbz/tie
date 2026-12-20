@@ -37,11 +37,11 @@ type AudioDecoder interface {
 
 // FLACDecoder wraps flac.Stream
 type FLACDecoder struct {
-	stream       *flac.Stream
-	frameBuffer  []float32
-	bufferPos    int
-	position     int64 // current position in per-channel samples
-	duration     int64 // total per-channel samples
+	stream      *flac.Stream
+	frameBuffer []float32
+	bufferPos   int
+	position    int64 // current position in per-channel samples
+	duration    int64 // total per-channel samples
 }
 
 func newFLACDecoder(stream *flac.Stream) *FLACDecoder {
@@ -879,6 +879,37 @@ func OpenAudioFile(path string) (AudioDecoder, error) {
 
 	ext := strings.ToLower(filepath.Ext(path))
 	return openByExtension(ext, r, path)
+}
+
+// openAudioCached resolves path through the embedder's cache hook and opens
+// it. For an http(s) URL with a cache set, the hook returns a local file the
+// player opens directly: a hit plays at once, and a miss has already been
+// fetched into the cache by the hook. An empty path, an error, or a cached
+// file that no longer opens falls back to the plain temp-file download, so a
+// cache problem degrades to today's behaviour instead of failing the track.
+// The cached file persists — unlike a temp-file decoder it is not removed on
+// Close. Non-URL paths are unaffected.
+func openAudioCached(cachePath func(string) (string, error), path string) (AudioDecoder, error) {
+	if cachePath != nil && (strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://")) {
+		local, err := cachePath(path)
+		if err == nil && local != "" {
+			if r, oerr := os.Open(local); oerr == nil {
+				ext := strings.ToLower(filepath.Ext(local))
+				if ext == "" {
+					ext = strings.ToLower(filepath.Ext(path))
+				}
+				dec, derr := openByExtension(ext, r, path)
+				if derr == nil {
+					return dec, nil
+				}
+				r.Close()
+				return nil, derr
+			}
+			// The cached path no longer opens (evicted or removed): fall
+			// through to a fresh download rather than failing the track.
+		}
+	}
+	return OpenAudioFile(path)
 }
 
 func openByExtension(ext string, r io.ReadCloser, path string) (AudioDecoder, error) {

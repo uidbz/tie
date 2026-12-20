@@ -110,8 +110,8 @@ func main() {
 	})
 
 	// Jump to and play the track at the given queue index.
-	// POST /goto {"index": 3}
-	http.HandleFunc("/goto", func(w http.ResponseWriter, r *http.Request) {
+	// POST /jump {"index": 3}
+	http.HandleFunc("/jump", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Index int `json:"index"`
 		}
@@ -119,8 +119,8 @@ func main() {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		p.Goto(req.Index)
-		json.NewEncoder(w).Encode(map[string]string{"status": "goto"})
+		p.Jump(req.Index)
+		json.NewEncoder(w).Encode(map[string]string{"status": "jump"})
 	})
 
 	// Seek to an absolute position in seconds.

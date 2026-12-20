@@ -120,7 +120,7 @@ func TestFormatChangeReopensSinkAfterTail(t *testing.T) {
 }
 
 // An explicit jump discards queued audio, so a format change applies at once.
-func TestGotoSwitchesFormatImmediately(t *testing.T) {
+func TestJumpSwitchesFormatImmediately(t *testing.T) {
 	dir := t.TempDir()
 	a := writeWAV(t, dir, "a.wav", 44100, 2, 44100)
 	b := writeWAV(t, dir, "b.wav", 96000, 2, 9600)
@@ -131,10 +131,10 @@ func TestGotoSwitchesFormatImmediately(t *testing.T) {
 
 	p.Play()
 	waitFor(t, 2*time.Second, "first sink", func() bool { return sink.connected() == 1 })
-	p.Goto(1)
+	p.Jump(1)
 	waitFor(t, 2*time.Second, "reopened sink", func() bool { return sink.connected() == 2 })
 	if got := sink.current(); got != (Format{96000, 2}) {
-		t.Errorf("sink format after Goto = %+v, want {96000 2}", got)
+		t.Errorf("sink format after Jump = %+v, want {96000 2}", got)
 	}
 }
 
@@ -171,7 +171,7 @@ func TestCloseWhilePausedWithFullRing(t *testing.T) {
 }
 
 // Queue commands must be served while paused with a full ring: AddTrack sends
-// on a small buffered channel and blocked once it filled; Goto/Stop did not
+// on a small buffered channel and blocked once it filled; Jump/Stop did not
 // take effect until playback resumed.
 func TestCommandsWhilePausedWithFullRing(t *testing.T) {
 	dir := t.TempDir()
@@ -197,8 +197,8 @@ func TestCommandsWhilePausedWithFullRing(t *testing.T) {
 	}
 	waitFor(t, 2*time.Second, "52 tracks", func() bool { return len(p.Playlist()) == 52 })
 
-	p.Goto(1)
-	waitFor(t, 2*time.Second, "goto while paused", func() bool { return p.CurrentTrack() == 1 })
+	p.Jump(1)
+	waitFor(t, 2*time.Second, "jump while paused", func() bool { return p.CurrentTrack() == 1 })
 
 	p.Stop()
 	waitFor(t, 2*time.Second, "stop while paused", func() bool { return p.Position() == 0 && p.IsStopped() })
