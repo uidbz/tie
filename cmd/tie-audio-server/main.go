@@ -191,6 +191,7 @@ func main() {
 			"playing":       p.IsPlaying(),
 			"paused":        p.IsPaused(),
 			"stopped":       p.IsStopped(),
+			"buffering":     p.IsBuffering(),
 			"passthrough":   p.IsPassthrough(),
 			"currentTrack":  idx,
 			"currentFile":   base,

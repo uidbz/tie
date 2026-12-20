@@ -17,6 +17,7 @@ type Status struct {
 	Playing       bool     `json:"playing"`
 	Paused        bool     `json:"paused"`
 	Stopped       bool     `json:"stopped"`
+	Buffering     bool     `json:"buffering"`
 	Passthrough   bool     `json:"passthrough"`
 	CurrentTrack  int      `json:"currentTrack"`
 	CurrentFile   string   `json:"currentFile"`

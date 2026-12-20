@@ -38,6 +38,20 @@ to follow semantic versioning.
   `tieaudio/examples/<name>/`, one `main` per directory, so `go build ./...`
   and the test sweep cover them.
 
+- **`tieaudio`: stream and cache on-device playback; a buffering state.** The
+  player's cache hooks let an embedder keep a persistent, size-capped on-device
+  cache of stream blobs. `CachePath` resolves a cache hit to a local path — or,
+  when pre-fetching the next track, downloads a miss in full so gapless playback
+  stays seamless. `CacheStream` tee's a live HTTP response body into the cache,
+  so a track that is not cached yet plays as soon as its first seconds arrive
+  instead of after a whole-file download; the blob is stored once and verified,
+  and an abandoned stream leaves nothing behind. `Player.IsBuffering` — surfaced
+  on the server's `/status` and the client's `Status` — reports playback that is
+  running while the ring holds too little audio to play smoothly, so a UI can
+  show a loading state instead of claiming sound has started. The cache itself
+  (a content-addressed blob store with least-recently-used eviction) lives in
+  tie-audio, which implements both hooks.
+
 ### Fixed
 
 - **`tie upload` reports a refused write instead of printing an empty hash.**

@@ -163,3 +163,30 @@ func TestOpenAudioCachedPrimeMissDoesNotStream(t *testing.T) {
 		t.Errorf("SampleRate = %d, want > 0", d.SampleRate())
 	}
 }
+func TestIsBuffering(t *testing.T) {
+	// A playing player with nothing buffered is buffering: the ring is empty,
+	// so no sound has started even though the transport reports playing. This
+	// is the state the loading indicator exists for.
+	p, err := NewPlayerWithOptions(nil, PlayerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if !p.IsPlaying() {
+		t.Fatal("expected the player to be playing")
+	}
+	if !p.IsBuffering() {
+		t.Error("IsBuffering = false for a playing player with an empty ring; want true")
+	}
+
+	// Stopped and paused are not buffering, whatever the ring holds.
+	p.Stop()
+	if p.IsBuffering() {
+		t.Error("IsBuffering = true while stopped")
+	}
+	p.Play()
+	p.Pause()
+	if p.IsBuffering() {
+		t.Error("IsBuffering = true while paused")
+	}
+}

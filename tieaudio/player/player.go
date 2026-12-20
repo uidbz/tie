@@ -1189,6 +1189,21 @@ func (p *Player) IsEOF() bool {
 	return atomic.LoadInt32(&p.eof) == 1
 }
 
+// IsBuffering reports that playback is running but the ring holds less than a
+// second of audio — a track that is still streaming in (a cache miss on a slow
+// link) or underrunning. It is the honest signal behind a loading indicator:
+// IsPlaying is true the moment play is pressed, even while the first seconds of
+// a streamed track are still arriving, so "playing" alone would claim sound
+// that has not started. A cached track's ring fills in milliseconds and so
+// never reads as buffering.
+func (p *Player) IsBuffering() bool {
+	if atomic.LoadInt32(&p.paused) == 1 || atomic.LoadInt32(&p.stopped) == 1 {
+		return false
+	}
+	ready := int(atomic.LoadInt32(&p.sampleRate)) * int(atomic.LoadInt32(&p.channels))
+	return p.ringBuffer.Available() < ready
+}
+
 // CurrentTrack returns the playlist index of the track currently being heard.
 func (p *Player) CurrentTrack() int {
 	return p.playbackTrack()
