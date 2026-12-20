@@ -881,35 +881,101 @@ func OpenAudioFile(path string) (AudioDecoder, error) {
 	return openByExtension(ext, r, path)
 }
 
-// openAudioCached resolves path through the embedder's cache hook and opens
-// it. For an http(s) URL with a cache set, the hook returns a local file the
-// player opens directly: a hit plays at once, and a miss has already been
-// fetched into the cache by the hook. An empty path, an error, or a cached
-// file that no longer opens falls back to the plain temp-file download, so a
-// cache problem degrades to today's behaviour instead of failing the track.
-// The cached file persists — unlike a temp-file decoder it is not removed on
-// Close. Non-URL paths are unaffected.
-func openAudioCached(cachePath func(string) (string, error), path string) (AudioDecoder, error) {
+// openAudioCached resolves path through the embedder's cache hooks and opens
+// it. For an http(s) URL with a cache set:
+//
+//   - A hit (CachePath returns a local path) is opened directly; the cached
+//     file persists, so unlike a temp-file decoder it is not removed on Close.
+//   - A prime=false miss (a track to play now) streams: the URL is fetched and
+//     decoded from the response body through CacheStream, which tee's it into
+//     the cache, so playback starts as bytes arrive. Seeking within a
+//     still-streaming track is not supported; once the blob is cached, later
+//     opens are seekable.
+//   - A prime=true miss (pre-fetch) is expected to have been downloaded into
+//     the cache by CachePath already.
+//
+// An error, an empty path when prime=true, a cached file that no longer opens,
+// a format that cannot stream (WAV needs a seekable file), or no CacheStream
+// all fall back to the plain temp-file download, so a cache problem degrades
+// to the old behaviour rather than failing the track. Non-URL paths are
+// unaffected.
+func openAudioCached(cachePath func(string, bool) (string, error), cacheStream func(string, io.Reader, string) (io.ReadCloser, error), path string, prime bool) (AudioDecoder, error) {
 	if cachePath != nil && (strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://")) {
-		local, err := cachePath(path)
-		if err == nil && local != "" {
-			if r, oerr := os.Open(local); oerr == nil {
-				ext := strings.ToLower(filepath.Ext(local))
-				if ext == "" {
-					ext = strings.ToLower(filepath.Ext(path))
+		local, err := cachePath(path, prime)
+		if err == nil {
+			if local != "" {
+				if r, oerr := os.Open(local); oerr == nil {
+					ext := strings.ToLower(filepath.Ext(local))
+					if ext == "" {
+						ext = strings.ToLower(filepath.Ext(path))
+					}
+					dec, derr := openByExtension(ext, r, path)
+					if derr == nil {
+						return dec, nil
+					}
+					r.Close()
+					return nil, derr
 				}
-				dec, derr := openByExtension(ext, r, path)
-				if derr == nil {
+				// The cached path no longer opens (evicted or removed): fall
+				// through to a fresh download rather than failing the track.
+			} else if !prime && cacheStream != nil {
+				if dec, serr := openStreamed(cacheStream, path); serr == nil {
 					return dec, nil
 				}
-				r.Close()
-				return nil, derr
+				// Streaming failed (e.g. WAV needs a seekable file): fall
+				// through to the plain download below.
 			}
-			// The cached path no longer opens (evicted or removed): fall
-			// through to a fresh download rather than failing the track.
 		}
 	}
 	return OpenAudioFile(path)
+}
+
+// openStreamed fetches url and decodes from the response body, tee-ing it into
+// the persistent cache through cacheStream. The returned decoder closes the
+// response — and so finalises or discards the cache entry — when it is closed.
+func openStreamed(cacheStream func(string, io.Reader, string) (io.ReadCloser, error), url string) (AudioDecoder, error) {
+	resp, err := http.Get(url)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch URL: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		resp.Body.Close()
+		return nil, fmt.Errorf("filehost returned %s for %s", resp.Status, url)
+	}
+	contentType := resp.Header.Get("Content-Type")
+	body, err := cacheStream(url, resp.Body, contentType)
+	if err != nil {
+		resp.Body.Close()
+		return nil, err
+	}
+	ext := strings.ToLower(filepath.Ext(url))
+	var dec AudioDecoder
+	if ext != "" {
+		dec, err = openByExtension(ext, body, url)
+	} else {
+		dec, err = openByContentType(contentType, body, url)
+	}
+	if err != nil {
+		body.Close()
+		return nil, err
+	}
+	return &streamDecoder{AudioDecoder: dec, body: body}, nil
+}
+
+// streamDecoder closes the streamed response body (the cache tee) when the
+// decoder is closed, so the connection is released and the cache entry is
+// finalised or discarded regardless of whether the inner decoder closed it.
+type streamDecoder struct {
+	AudioDecoder
+	body io.ReadCloser
+}
+
+func (d *streamDecoder) Close() error {
+	err := d.AudioDecoder.Close()
+	if cerr := d.body.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 func openByExtension(ext string, r io.ReadCloser, path string) (AudioDecoder, error) {

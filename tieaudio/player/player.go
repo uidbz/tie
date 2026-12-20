@@ -140,10 +140,12 @@ type Player struct {
 	// track load when the player is constructed with an empty playlist.
 	streamOpts  SinkOptions
 	sinkFactory SinkFactory
-	// cachePath is opts.CachePath, applied to every http(s) queue entry before
-	// it is opened (see openAudioCached). Nil when the embedder has no cache.
-	cachePath func(url string) (string, error)
-	mu        sync.RWMutex
+	// cachePath and cacheStream are opts.CachePath / opts.CacheStream, applied
+	// to every http(s) queue entry before it is opened (see openAudioCached).
+	// Nil when the embedder has no cache.
+	cachePath   func(url string, prime bool) (string, error)
+	cacheStream func(url string, body io.Reader, contentType string) (io.ReadCloser, error)
+	mu          sync.RWMutex
 
 	// Seek support: seekTarget holds the target sample position for a pending
 	// seek, or -1 when no seek is pending. The decoder thread polls this value
@@ -359,15 +361,31 @@ type PlayerOptions struct {
 	OnPlay func(PlayRecord)
 	// PlayTrackInterval is the tracker's sampling period (default 250 ms).
 	PlayTrackInterval time.Duration
-	// CachePath, when set, resolves a stream URL to a local file the player
-	// should open instead of downloading the URL to a temp file. It is called
-	// for every http(s) queue entry before it is opened: a non-empty path is
-	// opened directly (the embedder's persistent cache — a hit plays at once,
-	// a miss has already been fetched into it), and an empty path or an error
-	// falls back to the plain temp-file download. The returned file must carry
-	// a media extension (the engine picks the decoder from it) and must
-	// outlive the decoder — the player does not delete it on Close.
-	CachePath func(url string) (string, error)
+	// CachePath, when set, resolves a stream URL through the embedder's
+	// persistent on-device cache. The prime flag says why:
+	//
+	//   - prime=false (a track is being opened to play now): return a local
+	//     path if the blob is cached — a hit plays at once. On a miss return
+	//     "" and the player streams the URL through CacheStream instead of
+	//     blocking on a full download, so playback starts as bytes arrive.
+	//   - prime=true (the next track is being pre-fetched): on a miss,
+	//     download the blob into the cache and return its path, so the track
+	//     is ready — and seekable — before it is needed.
+	//
+	// A non-empty path is opened directly; the file must carry a media
+	// extension (the engine picks the decoder from it) and must outlive the
+	// decoder (the player does not delete it on Close). An error, or an empty
+	// path when prime=true, falls back to the plain temp-file download, so a
+	// cache problem degrades to the old behaviour rather than failing.
+	CachePath func(url string, prime bool) (string, error)
+	// CacheStream, when set, handles a prime=false cache miss: the player has
+	// fetched url and hands the response body here. It returns a reader the
+	// player decodes from — passing the body through so playback starts as
+	// bytes arrive — while tee-ing the bytes into the persistent cache and
+	// finalising the cache entry once the body reaches EOF. The player closes
+	// the returned reader when the track is done. Without it, a miss falls
+	// back to the temp-file download.
+	CacheStream func(url string, body io.Reader, contentType string) (io.ReadCloser, error)
 }
 
 func NewPlayer(files []string, startPaused bool) (*Player, error) {
@@ -384,7 +402,7 @@ func NewPlayerWithOptions(files []string, opts PlayerOptions) (*Player, error) {
 	sampleRate, channels := 44100, 2 // default until the first track is loaded
 	if len(files) > 0 {
 		var err error
-		firstFile, err = openAudioCached(opts.CachePath, files[0])
+		firstFile, err = openAudioCached(opts.CachePath, opts.CacheStream, files[0], false)
 		if err != nil {
 			return nil, err
 		}
@@ -414,6 +432,7 @@ func NewPlayerWithOptions(files []string, opts PlayerOptions) (*Player, error) {
 		},
 		sinkFactory: sinkFactory,
 		cachePath:   opts.CachePath,
+		cacheStream: opts.CacheStream,
 		addTrack:    make(chan string, 10),
 		removeTrack: make(chan int, 10),
 		clearTracks: make(chan struct{}, 1),
@@ -465,12 +484,14 @@ func NewPlayerWithOptions(files []string, opts PlayerOptions) (*Player, error) {
 	return p, nil
 }
 
-// openAudio opens a queue entry through the player's cache hook (see
-// PlayerOptions.CachePath), falling back to a plain download when there is no
-// cache or the cache misses. Every decoder-loop open goes through here so the
-// embedder's persistent cache is consulted uniformly.
-func (p *Player) openAudio(path string) (AudioDecoder, error) {
-	return openAudioCached(p.cachePath, path)
+// openAudio opens a queue entry through the player's cache hooks (see
+// PlayerOptions.CachePath / CacheStream). prime=true pre-fetches a track that
+// is not being played yet (a miss downloads it into the cache in full);
+// prime=false opens a track to play now (a miss streams it). Every
+// decoder-loop open goes through here so the embedder's persistent cache is
+// consulted uniformly.
+func (p *Player) openAudio(path string, prime bool) (AudioDecoder, error) {
+	return openAudioCached(p.cachePath, p.cacheStream, path, prime)
 }
 
 func (p *Player) decoderThread() {
@@ -730,7 +751,7 @@ func (p *Player) decoderThread() {
 					if next == nil {
 						nextIdx := int(atomic.LoadInt32(&p.currentTrack)) + 1
 						if nextIdx < len(p.playlist) {
-							f, e := p.openAudio(p.playlist[nextIdx])
+							f, e := p.openAudio(p.playlist[nextIdx], false)
 							if e != nil {
 								log.Printf("Failed to open next track %d: %v", nextIdx+1, e)
 							} else {
@@ -850,7 +871,7 @@ func (p *Player) preloadNextTrack() {
 	}
 
 	nextPath := p.playlist[nextIdx]
-	file, err := p.openAudio(nextPath)
+	file, err := p.openAudio(nextPath, true)
 	if err != nil {
 		log.Printf("Failed to preload track %d: %v", nextIdx+1, err)
 		return
@@ -878,7 +899,7 @@ func (p *Player) loadTrack(idx int) bool {
 		p.nextFile = nil
 	}
 
-	file, err := p.openAudio(p.playlist[idx])
+	file, err := p.openAudio(p.playlist[idx], false)
 	if err != nil {
 		log.Printf("Failed to load track %d: %v", idx+1, err)
 		return false
