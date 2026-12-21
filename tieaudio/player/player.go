@@ -494,8 +494,31 @@ func (p *Player) openAudio(path string, prime bool) (AudioDecoder, error) {
 	return openAudioCached(p.cachePath, p.cacheStream, path, prime)
 }
 
+// safeSeekTo calls d.SeekTo, turning a panic into a returned error. A decoder
+// backed by a non-seekable stream can panic on seek — flac.Stream.Seek, for
+// one, type-asserts its reader to io.ReadSeeker — and an unrecovered panic on
+// the decoder thread takes the whole process down. Recovering here keeps a bad
+// seek a logged, ignored event instead of a crash.
+func safeSeekTo(d AudioDecoder, samplePos int64) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("seek failed: %v", r)
+		}
+	}()
+	return d.SeekTo(samplePos)
+}
+
 func (p *Player) decoderThread() {
 	defer close(p.decodeDone)
+	// Safety net: an unrecovered panic on this goroutine takes the whole
+	// process down. The known panic sources are guarded individually (the FLAC
+	// seekability check, safeSeekTo); this catches anything else — a stray
+	// decoder panic degrades to a logged stop instead of a crash.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("tieaudio: decoder thread recovered from panic: %v", r)
+		}
+	}()
 
 	// Decoded samples not yet accepted by the ring. The ring is full most of
 	// the time (it is the playback buffer) and stays full while paused, so the
@@ -598,7 +621,7 @@ func (p *Player) decoderThread() {
 			p.mu.RUnlock()
 
 			if currentFile != nil {
-				err := currentFile.SeekTo(target)
+				err := safeSeekTo(currentFile, target)
 				if err != nil {
 					log.Printf("Seek failed: %v", err)
 				} else {
@@ -636,7 +659,7 @@ func (p *Player) decoderThread() {
 			currentFile := p.currentFile
 			p.mu.RUnlock()
 			if currentFile != nil {
-				if err := currentFile.SeekTo(0); err != nil {
+				if err := safeSeekTo(currentFile, 0); err != nil {
 					log.Printf("Stop rewind failed: %v", err)
 				}
 			}
@@ -930,6 +953,9 @@ func (p *Player) loadTrack(idx int) bool {
 }
 
 func (p *Player) processCallback(buffer []byte, frames int) int {
+	if len(buffer) == 0 {
+		return frames
+	}
 	if atomic.LoadInt32(&p.paused) == 1 {
 		for i := range buffer {
 			buffer[i] = 0

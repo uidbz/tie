@@ -42,13 +42,19 @@ type FLACDecoder struct {
 	bufferPos   int
 	position    int64 // current position in per-channel samples
 	duration    int64 // total per-channel samples
+	// seekable is false when the stream was opened from a non-seekable reader
+	// (a live HTTP body being streamed in). flac.Stream.Seek type-asserts the
+	// reader to io.ReadSeeker and panics when it is not, so SeekTo checks this
+	// first and reports a clean error instead of taking the process down.
+	seekable bool
 }
 
-func newFLACDecoder(stream *flac.Stream) *FLACDecoder {
+func newFLACDecoder(stream *flac.Stream, seekable bool) *FLACDecoder {
 	return &FLACDecoder{
 		stream:      stream,
 		frameBuffer: make([]float32, 0),
 		duration:    int64(stream.Info.NSamples),
+		seekable:    seekable,
 	}
 }
 
@@ -65,6 +71,9 @@ func (d *FLACDecoder) SeekTo(samplePos int64) error {
 	}
 	if d.duration > 0 && samplePos >= d.duration {
 		samplePos = d.duration - 1
+	}
+	if !d.seekable {
+		return fmt.Errorf("FLAC seek not supported while the track is still streaming in")
 	}
 	_, err := d.stream.Seek(uint64(samplePos))
 	if err != nil {
@@ -988,7 +997,7 @@ func openByExtension(ext string, r io.ReadCloser, path string) (AudioDecoder, er
 				r.Close()
 				return nil, fmt.Errorf("failed to decode FLAC: %w", err)
 			}
-			return newFLACDecoder(stream), nil
+			return newFLACDecoder(stream, true), nil
 		}
 		// Fallback for non-seekable readers (e.g. HTTP)
 		stream, err := flac.New(r)
@@ -996,7 +1005,7 @@ func openByExtension(ext string, r io.ReadCloser, path string) (AudioDecoder, er
 			r.Close()
 			return nil, fmt.Errorf("failed to decode FLAC: %w", err)
 		}
-		return newFLACDecoder(stream), nil
+		return newFLACDecoder(stream, false), nil
 
 	case ".mp3":
 		return newMP3Decoder(r)
