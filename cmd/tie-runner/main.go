@@ -166,12 +166,10 @@ func main() {
 		Filehost:      filehostAccess(),
 		OnFinished:    pipe.JobFinished,
 		OnStart: func(job *api.JobStatus) {
-			svc.RegisterTask(job.Handler, api.TaskTypeJob)
-			svc.Activate(job.Handler, api.TaskTypeJob, 0)
+			svc.StartJob(job.Handler)
 		},
 		OnEnd: func(job *api.JobStatus) {
-			svc.Deactivate(job.Handler)
-			svc.UnregisterTask(job.Handler)
+			svc.FinishJob(job.Handler)
 		},
 	})
 	// Say what this runner does with its own past: prune it on a window, or

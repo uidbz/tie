@@ -148,6 +148,40 @@ func (m *Manager) UnregisterTask(name string) {
 	delete(m.running, name)
 }
 
+// StartJob and FinishJob are the scheduler's task-registry bookkeeping.
+// A job's Handler may name an image that also runs as a WEBSERVICE (the
+// image name is both), so the job callbacks must never touch a registry
+// entry that belongs to a service: on 2026-12-22 job bookkeeping sharing
+// a live service's key silently removed its running registration and
+// took the proxy down (silent: Deactivate/UnregisterTask logged nothing).
+// The guard keys off the TaskType already recorded under the name.
+func (m *Manager) StartJob(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if info, ok := m.tasks[name]; ok && info.TaskType == api.TaskTypeService {
+		slog.Warn("Job handler name collides with a registered service; job not mirrored into the task registry",
+			"handler", name)
+		return
+	}
+	if _, exists := m.tasks[name]; !exists {
+		m.tasks[name] = &api.TaskInfo{Name: name, Status: api.TaskStatusStopped, TaskType: api.TaskTypeJob}
+	}
+	m.running[name] = 0
+	m.tasks[name].Status = api.TaskStatusRunning
+	m.tasks[name].TaskType = api.TaskTypeJob
+}
+
+func (m *Manager) FinishJob(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if info, ok := m.tasks[name]; ok && info.TaskType != api.TaskTypeJob {
+		return // belongs to a service: an ended job must not wipe it
+	}
+	m.deactivateLocked(name)
+	delete(m.tasks, name)
+	m.clearActivity(name)
+}
+
 // Activate marks a task running on a published port (0 for jobs, which
 // publish nothing).
 func (m *Manager) Activate(name, taskType string, externalPort int) {
@@ -166,6 +200,10 @@ func (m *Manager) Activate(name, taskType string, externalPort int) {
 func (m *Manager) Deactivate(name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.deactivateLocked(name)
+}
+
+func (m *Manager) deactivateLocked(name string) {
 	delete(m.running, name)
 	if info, ok := m.tasks[name]; ok {
 		info.Status = api.TaskStatusStopped

@@ -372,6 +372,39 @@ func TestStartServiceArgs(t *testing.T) {
 	}
 }
 
+func TestJobBookkeepingCannotWipeServiceRegistration(t *testing.T) {
+	// The 2026-12-22 brabdocker failure mode: a job whose Handler equals
+	// a live webservice's image name must not remove the service's
+	// running registration when the job ends (that silently took the
+	// service proxy down until the runner restarted).
+	m, _ := testManager(t, images.Image{Name: "svc:v1", IsService: true, ServiceInternalPort: 8080})
+	m.RegisterTask("svc:v1", api.TaskTypeService)
+	m.Activate("svc:v1", api.TaskTypeService, 2001)
+
+	m.StartJob("svc:v1") // colliding job starts
+	if port, ok := m.RunningPort("svc:v1"); !ok || port != 2001 {
+		t.Fatalf("colliding job clobbered the service port: %d %v", port, ok)
+	}
+	m.FinishJob("svc:v1") // colliding job ends
+	if port, ok := m.RunningPort("svc:v1"); !ok || port != 2001 {
+		t.Fatalf("ended job wiped the service registration: %d %v", port, ok)
+	}
+	info, ok := m.Status("svc:v1")
+	if !ok || info.Status != api.TaskStatusRunning || info.TaskType != api.TaskTypeService {
+		t.Fatalf("service task damaged: %+v %v", info, ok)
+	}
+
+	// Normal job bookkeeping still works.
+	m.StartJob("plain-job")
+	if info, ok := m.Status("plain-job"); !ok || info.TaskType != api.TaskTypeJob || info.Status != api.TaskStatusRunning {
+		t.Fatalf("job not tracked: %+v %v", info, ok)
+	}
+	m.FinishJob("plain-job")
+	if _, ok := m.Status("plain-job"); ok {
+		t.Fatal("finished job still in registry")
+	}
+}
+
 func TestStartServiceReAdoptsLiveOrphan(t *testing.T) {
 	// The v2.0.x failure mode: docker keeps the container serving but
 	// the running map lost the entry. A start must re-adopt the live
