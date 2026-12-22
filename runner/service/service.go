@@ -53,6 +53,9 @@ type Config struct {
 	// InactivityInterval is the idle sweep cadence for
 	// ServiceInactivityTimeout (default 30s).
 	InactivityInterval time.Duration
+	// HealMinInterval bounds how often the proxy-failure self-heal may
+	// restart the same service (default 30s).
+	HealMinInterval time.Duration
 }
 
 // Manager is the task registry plus the service runtime.
@@ -62,6 +65,9 @@ type Manager struct {
 	mu      sync.Mutex
 	tasks   map[string]*api.TaskInfo // every registered task (services and running jobs)
 	running map[string]int           // task name -> published host port
+
+	// lastHeal rate-limits the proxy-failure self-heal per service.
+	lastHeal map[string]time.Time
 
 	// Activity tracking (see activity.go): last-access clock and live
 	// WebSocket tunnel counts per service.
@@ -104,10 +110,14 @@ func New(cfg Config) *Manager {
 	if cfg.InactivityInterval == 0 {
 		cfg.InactivityInterval = 30 * time.Second
 	}
+	if cfg.HealMinInterval == 0 {
+		cfg.HealMinInterval = 30 * time.Second
+	}
 	m := &Manager{
 		cfg:        cfg,
 		tasks:      map[string]*api.TaskInfo{},
 		running:    map[string]int{},
+		lastHeal:   map[string]time.Time{},
 		lastAccess: map[string]time.Time{},
 		tunnels:    map[string]int{},
 		startCalls: map[string]*serviceStartCall{},
@@ -568,6 +578,51 @@ func (m *Manager) watchReadiness(service, containerName string, externalPort int
 		}
 		time.Sleep(m.cfg.ReadinessInterval)
 	}
+}
+
+// HandleProxyFailure self-heals the "registered running, container dead"
+// state. A service container stopped outside the runner (manual docker
+// stop, OOM with the restart policy leaving it Exited) leaves the task
+// claiming running, so WakeOnAccess never fires — every proxied request
+// gets connection-refused and 502s forever, silently. The proxy error
+// path calls this; when the running claim contradicts docker, the
+// container is declared crashed and restarted through the normal start
+// path. Rate-limited per service so a service that cannot come back
+// does not become a restart storm behind a refreshing page.
+func (m *Manager) HandleProxyFailure(service string) {
+	m.mu.Lock()
+	info, ok := m.tasks[service]
+	if !ok || info.TaskType != api.TaskTypeService || info.Status != api.TaskStatusRunning {
+		m.mu.Unlock()
+		return
+	}
+	extPort := info.ExternalPort
+	if last, seen := m.lastHeal[service]; seen && time.Since(last) < m.cfg.HealMinInterval {
+		m.mu.Unlock()
+		return
+	}
+	if m.lastHeal == nil {
+		m.lastHeal = map[string]time.Time{}
+	}
+	m.lastHeal[service] = time.Now()
+	m.mu.Unlock()
+
+	containerName := executor.ContainerName(service)
+	if up, _ := m.containerState(containerName); up {
+		return // container is up: the failure is the app inside, not the runtime
+	}
+	slog.Warn("Service proxied as running but container is down — self-healing", "service", service)
+
+	fixedPort := false
+	if img, found := m.cfg.Images.Get(service); found {
+		fixedPort = img.ServiceExternalPort > 0
+	}
+	m.markCrashed(service, containerName, extPort, fixedPort, "proxy could not reach it and the container is not running")
+	if _, err := m.StartService(service); err != nil {
+		slog.Error("Self-heal restart failed", "service", service, "error", err)
+		return
+	}
+	slog.Info("Self-heal restart issued", "service", service)
 }
 
 // markCrashed captures the container's last log lines BEFORE removing it

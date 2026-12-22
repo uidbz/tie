@@ -51,6 +51,13 @@ type Config struct {
 	// tunnels.
 	TunnelOpen   func(service string)
 	TunnelClosed func(service string)
+	// OnProxyFailure is notified when a proxied request to a resolved,
+	// running service could not reach its backend (connection refused,
+	// reset). The runner wires it to self-heal a service whose
+	// container died outside the task registry's knowledge: the task
+	// still claims running, so WakeOnAccess never fires and every
+	// request 502s forever.
+	OnProxyFailure func(service string)
 }
 
 // Handler serves proxied service traffic. The route pattern stays with the
@@ -581,6 +588,9 @@ func (h *Handler) buildReverseProxy(r *http.Request, target *url.URL, service st
 
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		slog.Error("Proxy error", "service", service, "target", target.String(), "error", err)
+		if h.cfg.OnProxyFailure != nil {
+			h.cfg.OnProxyFailure(service)
+		}
 		http.Error(w, "Bad Gateway (upstream unavailable)", http.StatusBadGateway)
 	}
 

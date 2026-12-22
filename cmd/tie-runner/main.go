@@ -223,8 +223,9 @@ func main() {
 			// ServiceStartOnAccess was dead code and any service that
 			// fell out of the running map answered "Service not
 			// running" until the runner restarted (2026-12-22 brabdocker).
-			Activity:     svc.Touch,
-			WakeOnAccess: svc.WakeOnAccess,
+			Activity:       svc.Touch,
+			WakeOnAccess:   svc.WakeOnAccess,
+			OnProxyFailure: func(service string) { go svc.HandleProxyFailure(service) },
 			RewriteScope: func(name string) string {
 				img, ok := imgReg.Get(name)
 				if !ok {

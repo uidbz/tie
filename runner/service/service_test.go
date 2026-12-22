@@ -444,6 +444,77 @@ func TestStartServiceReAdoptsLiveOrphan(t *testing.T) {
 	}
 }
 
+func runCalls(t *testing.T, argsLog string) int {
+	t.Helper()
+	n := 0
+	for _, line := range strings.Split(calls(t, argsLog), "\n") {
+		if line == "run" {
+			n++
+		}
+	}
+	return n
+}
+
+func TestHandleProxyFailureRevivesExternallyStoppedService(t *testing.T) {
+	// 2026-12-22 brabdocker: `docker stop` outside the runner left the
+	// task claiming running; the proxy 502'd forever because
+	// WakeOnAccess only fires for services missing from the running
+	// map. The proxy error hook must spot the contradiction and
+	// restart through the normal start path.
+	bin, argsLog, _ := writeFakeCLI(t, "false 143")
+	m := New(Config{
+		Images:          images.New(nil, images.Image{Name: "svc:v1", IsService: true, ServiceInternalPort: 8080}),
+		Bin:             bin,
+		Registry:        "local",
+		ExtDir:          t.TempDir(),
+		Ports:           NewPortPool(2000, 2002),
+		ReadinessDelay:  time.Hour, // keep the fake readiness watch out of the assertions
+		HealMinInterval: time.Hour,
+	})
+	m.RegisterTask("svc:v1", api.TaskTypeService)
+	m.Activate("svc:v1", api.TaskTypeService, 2001)
+
+	m.HandleProxyFailure("svc:v1")
+	if runCalls(t, argsLog) != 1 {
+		t.Fatalf("expected one docker run after heal, calls:\n%s", calls(t, argsLog))
+	}
+	if port, ok := m.RunningPort("svc:v1"); !ok || port == 0 {
+		t.Errorf("service not re-registered after heal: %d %v", port, ok)
+	}
+
+	// Rate limited: a second failure inside the window must not
+	// double-restart behind a refreshing page.
+	m.HandleProxyFailure("svc:v1")
+	if runCalls(t, argsLog) != 1 {
+		t.Errorf("heal must be rate limited, calls:\n%s", calls(t, argsLog))
+	}
+}
+
+func TestHandleProxyFailureLeavesLiveContainerAlone(t *testing.T) {
+	// Container up but the app inside 502s: the runtime must NOT be
+	// restarted (that is the app's own bug, and restarting would kill
+	// a serving container).
+	bin, argsLog, _ := writeFakeCLI(t, "true 0")
+	m := New(Config{
+		Images:          images.New(nil, images.Image{Name: "svc:v1", IsService: true, ServiceInternalPort: 8080}),
+		Bin:             bin,
+		Registry:        "local",
+		ExtDir:          t.TempDir(),
+		Ports:           NewPortPool(2000, 2002),
+		ReadinessDelay:  time.Hour,
+		HealMinInterval: time.Hour,
+	})
+	m.RegisterTask("svc:v1", api.TaskTypeService)
+	m.Activate("svc:v1", api.TaskTypeService, 2001)
+	m.HandleProxyFailure("svc:v1")
+	if runCalls(t, argsLog) != 0 {
+		t.Errorf("must not restart a live container, calls:\n%s", calls(t, argsLog))
+	}
+	if port, ok := m.RunningPort("svc:v1"); !ok || port != 2001 {
+		t.Errorf("live registration disturbed: %d %v", port, ok)
+	}
+}
+
 func TestStartServiceFixedPort(t *testing.T) {
 	m, argsLog := testManager(t, images.Image{
 		Name: "tcp:latest", IsService: true, ServiceInternalPort: 9000, ServiceExternalPort: 4321,
