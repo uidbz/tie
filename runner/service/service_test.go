@@ -348,9 +348,12 @@ func TestStartServiceArgs(t *testing.T) {
 	if msg != "Service svc:v1 started on port 2000" {
 		t.Errorf("message = %q", msg)
 	}
-	// The stale-corpse sweep runs before the start (issue fix: a zombie
-	// or half-removed container claims the name forever otherwise).
-	want := "rm\n-f\nsvc-v1\nrun\n-d\n--name\nsvc-v1\n--pull\nalways\n--mount\ntype=bind,src=" +
+	// Start first probes for a live-but-unregistered container (the
+	// re-adoption self-heal), then the stale-corpse sweep runs before
+	// the start (issue fix: a zombie or half-removed container claims
+	// the name forever otherwise).
+	want := "inspect\n-f\n{{if .State.Running}}{{with (index .NetworkSettings.Ports \"8080/tcp\")}}{{(index . 0).HostPort}}{{end}}{{end}}\nsvc-v1\n" +
+		"rm\n-f\nsvc-v1\nrun\n-d\n--name\nsvc-v1\n--pull\nalways\n--mount\ntype=bind,src=" +
 		m.extDir("svc-v1") + ",dst=/ext\n-p\n2000:8080\nregistry.example/tie/svc:v1\n"
 	if got := calls(t, argsLog); got != want {
 		t.Errorf("docker invocation:\n got %q\nwant %q", got, want)
@@ -366,6 +369,45 @@ func TestStartServiceArgs(t *testing.T) {
 	info, ok := m.Status("svc:v1")
 	if !ok || info.Status != api.TaskStatusRunning || info.Logs != "container log line\n" {
 		t.Errorf("status = %+v %v", info, ok)
+	}
+}
+
+func TestStartServiceReAdoptsLiveOrphan(t *testing.T) {
+	// The v2.0.x failure mode: docker keeps the container serving but
+	// the running map lost the entry. A start must re-adopt the live
+	// container on its published port — never rm+restart a serving
+	// service.
+	bin, argsLog, stateFile := writeFakeCLI(t, "true 0")
+	if err := os.WriteFile(stateFile, []byte("2007\n"), 0o644); err != nil {
+		t.Fatal(err) // adopt inspect prints just the HostPort
+	}
+	m := New(Config{
+		Images:            images.New(nil, images.Image{Name: "svc:v1", IsService: true, ServiceInternalPort: 8080}),
+		Bin:               bin,
+		Registry:          "registry.example/tie",
+		ExtDir:            t.TempDir(),
+		Ports:             NewPortPool(2000, 2002),
+		ReadinessDelay:    5 * time.Millisecond,
+		ReadinessInterval: 5 * time.Millisecond,
+		ReadinessTimeout:  50 * time.Millisecond,
+	})
+	msg, err := m.StartService("svc:v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "re-adopted") {
+		t.Errorf("message = %q", msg)
+	}
+	if port, ok := m.RunningPort("svc:v1"); !ok || port != 2007 {
+		t.Errorf("running port = %d %v", port, ok)
+	}
+	if strings.Contains(calls(t, argsLog), "\nrun\n") {
+		t.Errorf("must not docker-run over a live container:\n%s", calls(t, argsLog))
+	}
+	// The adopted port is reserved: the pool must not hand it out.
+	m.cfg.Ports.Reserve(2007)
+	if port, err := m.cfg.Ports.Next(); err != nil || port == 2007 {
+		t.Errorf("pool handed out the adopted port: %d %v", port, err)
 	}
 }
 
