@@ -219,6 +219,14 @@ func main() {
 		},
 		Proxy: proxy.New(proxy.Config{
 			ExternalPort: svc.RunningPort,
+			// Activity keeps the idle clock live, and WakeOnAccess lets a
+			// request revive a service whose registration was lost (or
+			// that was parked): v2.0.0..v2.0.3 left both unassigned, so
+			// ServiceStartOnAccess was dead code and any service that
+			// fell out of the running map answered "Service not
+			// running" until the runner restarted (2026-12-22 brabdocker).
+			Activity:     svc.Touch,
+			WakeOnAccess: svc.WakeOnAccess,
 			RewriteScope: func(name string) string {
 				img, ok := imgReg.Get(name)
 				if !ok {

@@ -240,6 +240,20 @@ func (m *Manager) StartService(service string) (string, error) {
 		return "", fmt.Errorf("service already running")
 	}
 
+	img, found := m.cfg.Images.Get(service)
+	if !found {
+		return "", fmt.Errorf("image not deployed on this runner: %s", service)
+	}
+
+	// Self-heal the lost-registration case: the container is live in
+	// docker but absent from the running map (the v2.0.x proxy flaps),
+	// so a start request re-adopts it instead of rm+restarting a serving
+	// container. adoptRunning keeps the published port (pin mismatch:
+	// it recreates on the pin and we fall through to the normal run).
+	if m.adoptRunning(img) {
+		return fmt.Sprintf("Service %s re-adopted (container was live without a registration)", service), nil
+	}
+
 	// Sweep stale or zombie corpses before docker run: a failed or
 	// stopped start leaves the container name claimed, and dockerd can
 	// never stop a zombie PID, so nothing else ever clears it and every
@@ -250,10 +264,6 @@ func (m *Manager) StartService(service string) (string, error) {
 			"service", service, "output", strings.TrimSpace(string(out)))
 	}
 
-	img, found := m.cfg.Images.Get(service)
-	if !found {
-		return "", fmt.Errorf("image not deployed on this runner: %s", service)
-	}
 	fixedPort := img.ServiceExternalPort > 0
 
 	var externalPort int
