@@ -38,6 +38,8 @@ func Run(b Brand, argv []string) error {
 		err = runSpecs(args)
 	case "autostart":
 		err = runAutostart(args)
+	case "entries":
+		err = runEntries(args)
 	case "restart":
 		err = runRestart(args)
 	case "reload":
@@ -80,6 +82,14 @@ commands:
   autostart list [--host H]    services with ServiceAutostart=false (adopting runners keep running services regardless)
   autostart set NAME... [--host H]
                                set ServiceAutostart=true for named services
+  entries list [--host H]      deployed-images.json service entries (v2.0.x
+                               runners: pins, autostart, start-on-access)
+  entries pin NAME PORT --host H
+                               pin a service's external port (startup-only;
+                               a later deploy resets it — re-apply after
+                               deploys; then restart the runner)
+  entries autostart NAME... [--host H] [--off]
+                               set/clear ServiceAutostart in deployed-images.json
   restart [--only H]           idle-gate + autostart warning + service restart
   hosts list                   fleet registry: pending/active hosts (seed API)
   hosts approve|remove <id>    approve a pending joiner / tombstone a host
