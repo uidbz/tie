@@ -257,8 +257,8 @@ func entriesPin(args []string) error {
 	}
 	name, portStr := pos[0], pos[1]
 	port, err := strconv.Atoi(portStr)
-	if err != nil || port < 1 || port > 65535 {
-		return fmt.Errorf("bad port %q", portStr)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("bad port %q (want 0 = unpin to pool ports, or 1-65535)", portStr)
 	}
 	targets, err := resolveEntryTargets(cf, host)
 	if err != nil || len(targets) != 1 {
@@ -276,11 +276,13 @@ func entriesPin(args []string) error {
 	// Conflict gate: the pool never hands out pinned ports, so a pin
 	// that collides with another pinned entry or with a running pool
 	// port fails at the next start instead of now. Fail now.
-	for _, e := range imgs {
-		n, _ := e["Name"].(string)
-		p, ok := numField(e, "ServiceExternalPort")
-		if ok && p == port && n != name {
-			return fmt.Errorf("port %d already pinned by %s", port, n)
+	if port > 0 { // unpin (0) can never collide
+		for _, e := range imgs {
+			n, _ := e["Name"].(string)
+			p, ok := numField(e, "ServiceExternalPort")
+			if ok && p == port && n != name {
+				return fmt.Errorf("port %d already pinned by %s", port, n)
+			}
 		}
 	}
 	data, err := ssh.run(t.host, "cat "+t.path)

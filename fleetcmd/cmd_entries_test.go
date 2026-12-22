@@ -123,6 +123,21 @@ func TestPinConflictScan(t *testing.T) {
 	}
 }
 
+func TestUnpinPortZero(t *testing.T) {
+	// port 0 means "back to pool ports" and must survive the edit
+	out, report, missing, err := editEntries([]byte(sampleImages), []string{"askbot:latest"}, func(e map[string]any) (string, error) {
+		e["ServiceExternalPort"] = 0
+		return "unpinned", nil
+	})
+	if err != nil || len(missing) != 0 || len(report) != 1 {
+		t.Fatalf("err=%v missing=%v report=%v", err, missing, report)
+	}
+	imgs, _, err := decodeImages(out)
+	if err != nil || mustNum(imgs[0], "ServiceExternalPort") != 0 {
+		t.Fatalf("unpin not applied: %v", imgs[0])
+	}
+}
+
 func TestFmtEntryHidesKeys(t *testing.T) {
 	var imgs []map[string]any
 	json.Unmarshal([]byte(sampleImages), &imgs)
