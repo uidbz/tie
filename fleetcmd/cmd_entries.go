@@ -87,9 +87,9 @@ func fetchEntries(ssh sshRunner, t entryTarget) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var imgs []map[string]any
-	if err := json.Unmarshal([]byte(raw), &imgs); err != nil {
-		return nil, fmt.Errorf("%s:%s: unexpected shape (want a JSON array of image entries): %w", t.host, t.path, err)
+	imgs, _, err := decodeImages([]byte(raw))
+	if err != nil {
+		return nil, fmt.Errorf("%s:%s: %w", t.host, t.path, err)
 	}
 	return imgs, nil
 }
@@ -162,9 +162,9 @@ func entriesList(args []string) error {
 // editEntries applies set() to every named entry (or reports missing
 // ones) and re-marshals. Pure and tested; the SSH round-trip wraps it.
 func editEntries(data []byte, names []string, set func(e map[string]any) (string, error)) (out []byte, report []string, missing []string, err error) {
-	var imgs []map[string]any
-	if err := json.Unmarshal(data, &imgs); err != nil {
-		return nil, nil, nil, fmt.Errorf("unexpected shape (want a JSON array of image entries): %w", err)
+	imgs, enveloped, err := decodeImages(data)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	for _, name := range names {
 		found := false
@@ -182,11 +182,34 @@ func editEntries(data []byte, names []string, set func(e map[string]any) (string
 			missing = append(missing, name)
 		}
 	}
-	b, err := json.MarshalIndent(imgs, "", "  ")
+	b, err := encodeImages(imgs, enveloped)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	return append(b, '\n'), report, missing, nil
+}
+
+// decodeImages/encodeImages accept both shapes seen in the wild: a
+// bare JSON array (older runners) and the {"Images":[...]} envelope
+// (v2.0.x deployed-images.json). The envelope shape is preserved.
+func decodeImages(data []byte) (imgs []map[string]any, enveloped bool, err error) {
+	if err := json.Unmarshal(data, &imgs); err == nil {
+		return imgs, false, nil
+	}
+	var env struct {
+		Images []map[string]any `json:"Images"`
+	}
+	if err := json.Unmarshal(data, &env); err == nil && env.Images != nil {
+		return env.Images, true, nil
+	}
+	return nil, false, errors.New("unexpected shape (want a JSON array of image entries, or an object with an Images array)")
+}
+
+func encodeImages(imgs []map[string]any, enveloped bool) ([]byte, error) {
+	if enveloped {
+		return json.MarshalIndent(map[string]any{"Images": imgs}, "", "  ")
+	}
+	return json.MarshalIndent(imgs, "", "  ")
 }
 
 // pushEdited backs up the remote file, writes the edited copy, then
@@ -210,9 +233,8 @@ func pushEdited(ssh sshRunner, t entryTarget, edited []byte) error {
 	if err != nil {
 		return fmt.Errorf("verify read-back failed (file was written; check %s.fleet-bak): %w", t.path, err)
 	}
-	var probe []map[string]any
-	if err := json.Unmarshal([]byte(back), &probe); err != nil {
-		return fmt.Errorf("remote file no longer parses (restore %s.fleet-bak): %w", t.path, err)
+	if _, _, perr := decodeImages([]byte(back)); perr != nil {
+		return fmt.Errorf("remote file no longer parses (restore %s.fleet-bak): %w", t.path, perr)
 	}
 	return nil
 }

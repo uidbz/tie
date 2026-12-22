@@ -79,8 +79,28 @@ func TestEditEntriesAutostartOff(t *testing.T) {
 }
 
 func TestEditEntriesBadShape(t *testing.T) {
-	if _, _, _, err := editEntries([]byte(`{"Images":[]}`), []string{"x"}, func(e map[string]any) (string, error) { return "", nil }); err == nil {
-		t.Fatal("object-shaped file must be rejected loudly, never silently mangled")
+	if _, _, _, err := editEntries([]byte(`{"Nope":[]}`), []string{"x"}, func(e map[string]any) (string, error) { return "", nil }); err == nil {
+		t.Fatal("unknown object shape must be rejected loudly, never silently mangled")
+	}
+}
+
+func TestEditEntriesEnvelope(t *testing.T) {
+	// v2.0.x deployed-images.json is {"Images":[...]} — the envelope
+	// must round-trip, not collapse to a bare array.
+	data := `{"Images":[{"Name":"x:latest","IsService":true,"ServiceExternalPort":0}]}`
+	out, _, missing, err := editEntries([]byte(data), []string{"x:latest"}, func(e map[string]any) (string, error) {
+		e["ServiceExternalPort"] = 2050
+		return "pinned", nil
+	})
+	if err != nil || len(missing) != 0 {
+		t.Fatalf("err=%v missing=%v", err, missing)
+	}
+	if !strings.Contains(string(out), `"Images"`) {
+		t.Fatalf("envelope lost: %.120s", string(out))
+	}
+	imgs, _, err := decodeImages(out)
+	if err != nil || mustNum(imgs[0], "ServiceExternalPort") != 2050 {
+		t.Fatalf("round trip broken: %v %v", imgs, err)
 	}
 }
 
