@@ -441,7 +441,7 @@ func aggregateMetadata(items []metadata.Media) metadata.Media {
 	}
 	return metadata.Media{
 		Artist:      modeStr(func(m metadata.Media) string { return m.Artist }),
-		AlbumArtist: modeStr(func(m metadata.Media) string { return m.AlbumArtist }),
+		AlbumArtist: albumLevelArtist(items),
 		Album:       modeStr(func(m metadata.Media) string { return m.Album }),
 		Title:       modeStr(func(m metadata.Media) string { return m.Title }),
 		Year:        modeInt(func(m metadata.Media) int { return m.Year }),

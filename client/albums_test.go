@@ -158,6 +158,108 @@ func TestGroupAutoVariousArtistsByAlbumArtist(t *testing.T) {
 	}
 }
 
+// A compilation directory whose tracks credit different performers but share
+// one album title is one album, not one album per track; without an
+// album-artist tag the album-level artist collapses to Various Artists.
+func TestGroupAutoCompilationWithoutAlbumArtist(t *testing.T) {
+	files := []scannedFile{
+		audio("/lib/va/01.flac", "Artist One", "", "Holiday Comp", 2010),
+		audio("/lib/va/02.flac", "Artist Two", "", "Holiday Comp", 2010),
+		audio("/lib/va/03.flac", "Artist Three", "", "Holiday Comp", 2010),
+	}
+	groups := groupAlbums(files, GroupAuto)
+	if len(groups) != 1 {
+		t.Fatalf("groups = %d, want 1: %v", len(groups), groups)
+	}
+	g := groups[0]
+	if !g.WholeTree() {
+		t.Error("the compilation directory must stay a whole-tree group")
+	}
+	finalizeAlbumGroup(&g, "/music/{albumartist}/{year} - {album}")
+	if g.Artist != "Various Artists" {
+		t.Errorf("Artist = %q, want Various Artists", g.Artist)
+	}
+	if g.Dest != "/music/Various Artists/2010 - Holiday Comp" {
+		t.Errorf("Dest = %q", g.Dest)
+	}
+	if !strings.Contains(strings.Join(g.Warnings, "; "), "mixed artists") {
+		t.Errorf("warnings = %v, want mixed artists warning", g.Warnings)
+	}
+}
+
+// Per-track ALBUMARTIST tags copied from ARTIST must not split a compilation
+// or make the first performer the album artist.
+func TestGroupAutoCompilationPerTrackAlbumArtist(t *testing.T) {
+	files := []scannedFile{
+		audio("/lib/va/01.flac", "Artist One", "Artist One", "Holiday Comp", 2010),
+		audio("/lib/va/02.flac", "Artist Two", "Artist Two", "Holiday Comp", 2010),
+		audio("/lib/va/03.flac", "Artist One", "Artist One", "Holiday Comp", 2010),
+	}
+	groups := groupAlbums(files, GroupAuto)
+	if len(groups) != 1 {
+		t.Fatalf("groups = %d, want 1: %v", len(groups), groups)
+	}
+	g := groups[0]
+	finalizeAlbumGroup(&g, "/music/{albumartist}/{year} - {album}")
+	if g.Artist != "Various Artists" {
+		t.Errorf("Artist = %q, want Various Artists", g.Artist)
+	}
+	if g.Dest != "/music/Various Artists/2010 - Holiday Comp" {
+		t.Errorf("Dest = %q", g.Dest)
+	}
+	if len(g.Files) != 0 || g.Tracks != 3 {
+		t.Errorf("group tracks/files = %d/%v", g.Tracks, g.Files)
+	}
+	if !strings.Contains(strings.Join(g.Warnings, "; "), "mixed artists") {
+		t.Errorf("warnings = %v, want mixed artists warning", g.Warnings)
+	}
+}
+
+// A compact album-artist tag ("VA") is a valid compilation identity and keeps
+// its own spelling in the destination.
+func TestGroupAutoCompilationConsistentAlbumArtist(t *testing.T) {
+	files := []scannedFile{
+		audio("/lib/va/01.flac", "Artist One", "VA", "Holiday Comp", 2010),
+		audio("/lib/va/02.flac", "Artist Two", "VA", "Holiday Comp", 2010),
+	}
+	groups := groupAlbums(files, GroupAuto)
+	if len(groups) != 1 {
+		t.Fatalf("groups = %d, want 1: %v", len(groups), groups)
+	}
+	g := groups[0]
+	finalizeAlbumGroup(&g, "/music/{albumartist}/{year} - {album}")
+	if g.Artist != "VA" {
+		t.Errorf("Artist = %q, want VA", g.Artist)
+	}
+	if g.Dest != "/music/VA/2010 - Holiday Comp" {
+		t.Errorf("Dest = %q", g.Dest)
+	}
+	if strings.Contains(strings.Join(g.Warnings, "; "), "mixed artists") {
+		t.Errorf("unexpected mixed artists warning: %v", g.Warnings)
+	}
+}
+
+// A multi-disc compilation's disc directories carry different track artists;
+// they still merge under one album when they share the album title/artist.
+func TestGroupAutoCompilationMergesDiscDirs(t *testing.T) {
+	files := []scannedFile{
+		audio("/lib/va/CD1/01.flac", "Artist One", "", "Holiday Comp", 2010),
+		audio("/lib/va/CD1/02.flac", "Artist Two", "", "Holiday Comp", 2010),
+		audio("/lib/va/CD2/01.flac", "Artist Three", "", "Holiday Comp", 2010),
+	}
+	groups := groupAlbums(files, GroupAuto)
+	if len(groups) != 1 {
+		t.Fatalf("groups = %d, want 1 merged: %v", len(groups), groups)
+	}
+	if groups[0].Tracks != 3 || groups[0].WholeTree() {
+		t.Errorf("merged group = tracks %d whole-tree %v", groups[0].Tracks, groups[0].WholeTree())
+	}
+	finalizeAlbumGroup(&groups[0], "/music/{albumartist}/{year} - {album}")
+	if groups[0].Artist != "Various Artists" || groups[0].Dest != "/music/Various Artists/2010 - Holiday Comp" {
+		t.Errorf("Artist/Dest = %q / %q", groups[0].Artist, groups[0].Dest)
+	}
+}
+
 func TestGroupDirIsLiteral(t *testing.T) {
 	files := []scannedFile{
 		audio("/lib/A/Alb/01.flac", "A", "", "Alb", 2000),

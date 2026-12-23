@@ -609,13 +609,18 @@ func (tc *TieClient) IndexCollection(uid DirUID, opts IndexOptions) (IndexResult
 		if g := topGenres(audio, 3); len(g) > 0 {
 			setIfChanged(b, root, string(uid), RelGenre, g)
 		}
-		albumArtist := modeString(albumArtists)
-		if albumArtist == "" {
-			if distinct := uniqueNonEmpty(artists); len(distinct) > 1 {
-				albumArtist = "Various Artists"
-			} else {
-				albumArtist = modeString(artists)
-			}
+		// A consistent album-artist tag wins. Conflicting per-track
+		// album-artist tags over differing artists are a compilation (some
+		// rippers copy ARTIST into ALBUMARTIST), so collapse to the library's
+		// standard compilation artist.
+		var albumArtist string
+		switch distinctAA := uniqueNonEmpty(albumArtists); {
+		case len(distinctAA) == 1:
+			albumArtist = distinctAA[0]
+		case len(uniqueNonEmpty(artists)) > 1:
+			albumArtist = "Various Artists"
+		default:
+			albumArtist = modeString(artists)
 		}
 		if albumArtist != "" {
 			setIfChanged(b, root, string(uid), RelAlbumArtist, []string{albumArtist})

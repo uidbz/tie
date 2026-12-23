@@ -189,8 +189,14 @@ func (m *metadataVorbis) Album() string {
 
 func (m *metadataVorbis) AlbumArtist() string {
 	// This field isn't actually included in the standard, though
-	// it is commonly assigned to albumartist.
-	return m.c["albumartist"]
+	// it is commonly assigned to albumartist. Accept the spaced/underscored
+	// spellings rippers use too (e.g. "Album Artist=VA" on compilation rips).
+	for _, k := range []string{"albumartist", "album artist", "album_artist"} {
+		if v := m.c[k]; v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func (m *metadataVorbis) Composer() string {

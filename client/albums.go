@@ -380,6 +380,77 @@ func normTag(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
 }
 
+// consistentAlbumArtist returns the album-artist value shared by the tracks
+// carrying one. Per-track album-artist tags that merely repeat each track's
+// own artist across differing artists do not identify an album artist (some
+// rippers write ARTIST into ALBUMARTIST on compilations).
+func consistentAlbumArtist(items []metadata.Media) (string, bool) {
+	value := ""
+	repeatsArtist := true
+	for _, m := range items {
+		aa := strings.TrimSpace(m.AlbumArtist)
+		if aa == "" {
+			continue
+		}
+		if value == "" {
+			value = aa
+		} else if normTag(aa) != normTag(value) {
+			return "", false
+		}
+		if normTag(aa) != normTag(m.Artist) {
+			repeatsArtist = false
+		}
+	}
+	if value == "" {
+		return "", false
+	}
+	if repeatsArtist && mixedArtists(items) {
+		return "", false
+	}
+	return value, true
+}
+
+func anyAlbumArtist(items []metadata.Media) bool {
+	for _, m := range items {
+		if strings.TrimSpace(m.AlbumArtist) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// albumLevelArtist resolves the album's display/destination artist: a
+// consistent album-artist tag wins; otherwise one shared track artist; when
+// the tracks carry different artists the album is a compilation and collapses
+// to "Various Artists" (matching tie's media index).
+func albumLevelArtist(items []metadata.Media) string {
+	if aa, ok := consistentAlbumArtist(items); ok {
+		return aa
+	}
+	seen := map[string]bool{}
+	for _, m := range items {
+		if a := normTag(m.Artist); a != "" {
+			seen[a] = true
+		}
+	}
+	if len(seen) > 1 {
+		return "Various Artists"
+	}
+	counts := map[string]int{}
+	for _, m := range items {
+		if a := strings.TrimSpace(m.Artist); a != "" {
+			counts[a]++
+		}
+	}
+	best, bestN := "", 0
+	for a, n := range counts {
+		if n > bestN || (n == bestN && a < best) {
+			best, bestN = a, n
+		}
+	}
+	return best
+}
+
 // groupAlbums clusters scanned audio files into album groups following mode.
 // Archives always form their own one-file groups.
 func groupAlbums(files []scannedFile, mode GroupMode) []AlbumGroup {
@@ -474,21 +545,23 @@ func autoAlbumGroups(byDir map[string][]scannedFile, dirs []string) []AlbumGroup
 
 	for _, d := range dirs {
 		members := byDir[d]
-		tagged, untagged := partitionTagged(members)
+		tagged, untagged := partitionByAlbumTitle(members)
 		if len(tagged) <= 1 {
-			// A single (or no) album identity: one whole-tree dir group.
+			// A single (or no) album title: one whole-tree dir group. Track
+			// artists may differ on a compilation; that is not an album-tag
+			// conflict.
 			var key albumKey
-			for k := range tagged {
-				key = k
+			for title, ms := range tagged {
+				key = albumCandidateKey(d, title, ms)
 			}
 			add(groupCandidate{key: key, members: members, dir: d})
 			continue
 		}
-		// Conflicting album tags in one directory: split into one file-list
+		// Conflicting album titles in one directory: split into one file-list
 		// group per identity; untagged files form a remainder group placed at
 		// the source path.
-		for key, ms := range tagged {
-			add(groupCandidate{key: key, members: ms})
+		for title, ms := range tagged {
+			add(groupCandidate{key: albumCandidateKey(d, title, ms), members: ms})
 		}
 		if len(untagged) > 0 {
 			add(groupCandidate{
@@ -529,6 +602,44 @@ func autoAlbumGroups(byDir map[string][]scannedFile, dirs []string) []AlbumGroup
 		groups = append(groups, g)
 	}
 	return groups
+}
+
+// partitionByAlbumTitle splits a directory's files by normalized album title;
+// untagged files collect separately. Unlike albumKeyOf it ignores track
+// artists: a compilation's songs share the album title while crediting
+// different performers, and that is not an album-tag conflict.
+func partitionByAlbumTitle(members []scannedFile) (map[string][]scannedFile, []scannedFile) {
+	tagged := map[string][]scannedFile{}
+	var untagged []scannedFile
+	for _, f := range members {
+		if title := normTag(f.meta.Album); title != "" {
+			tagged[title] = append(tagged[title], f)
+		} else {
+			untagged = append(untagged, f)
+		}
+	}
+	return tagged, untagged
+}
+
+// albumKeyForMembers derives the cross-directory merge key for one album
+// cluster: its resolved album-level artist plus the normalized album title.
+func albumKeyForMembers(title string, members []scannedFile) albumKey {
+	metas := make([]metadata.Media, len(members))
+	for i := range members {
+		metas[i] = members[i].meta
+	}
+	return albumKey{artist: normTag(albumLevelArtist(metas)), album: title}
+}
+
+// albumCandidateKey is albumKeyForMembers for a directory, except a disc-like
+// directory ("CD1", "Disc 2") keys on its parent + album title so a
+// multi-disc compilation merges its discs even when one disc credits only a
+// single artist and another several.
+func albumCandidateKey(dir, title string, members []scannedFile) albumKey {
+	if _, ok := parseDiscDir(filepath.Base(dir)); ok {
+		return albumKey{artist: "disc:" + normTag(filepath.Dir(dir)), album: title}
+	}
+	return albumKeyForMembers(title, members)
 }
 
 // tagAlbumGroups implements tag-driven clustering: every tagged audio file
@@ -621,8 +732,15 @@ func finalizeAlbumGroup(g *AlbumGroup, tmpl string) {
 	}
 	if agg.Artist == "" {
 		g.Warnings = append(g.Warnings, "no artist tag")
-	} else if agg.AlbumArtist == "" && mixedArtists(g.metas) {
-		g.Warnings = append(g.Warnings, "mixed artists, no album-artist tag")
+	}
+	if mixedArtists(g.metas) {
+		if _, ok := consistentAlbumArtist(g.metas); !ok {
+			warn := "mixed artists, no album-artist tag"
+			if anyAlbumArtist(g.metas) {
+				warn = "mixed artists, album-artist varies per track"
+			}
+			g.Warnings = append(g.Warnings, warn)
+		}
 	}
 }
 
